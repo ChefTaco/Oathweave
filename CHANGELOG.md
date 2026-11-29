@@ -2,10 +2,23 @@
 
 ## [Unreleased]
 
-**Upgrade notes.** No database migration. `IAM_TOKEN_EXCHANGE_POLICIES` keeps its meaning: an
-existing policy accepts access-token subjects only and names no actors, as before. A policy keyed
-`oathweave-enrollment` is now refused at startup (that name is reserved for identity enrollment;
-such a policy could never mint a token its own verifier accepted).
+## [2.9.0] - 2026-11-29
+
+**Upgrade notes.** Replace the image with `ghcr.io/cheftaco/oathweave:2.9.0`. No database
+migration: a Hive suite upgrade needs no `--allow-migrations` for this release, and rolling back
+to 2.8.0 is safe (same schema). Two behaviour changes to check before upgrading:
+
+- **Rejected token-exchange subject tokens now answer `invalid_request`.** A `subject_token`
+  that is invalid, expired, revoked, not a person's, already delegated or not issued to the
+  client used to answer `400 invalid_grant`; it now answers `400 invalid_request` (RFC 8693
+  §2.2.2), and the description names the token. A client that matches on `invalid_grant` for
+  these refusals must match `invalid_request` instead. No suite product calls token exchange
+  today (see Changed).
+- **A policy keyed `oathweave-enrollment` in `IAM_TOKEN_EXCHANGE_POLICIES` is refused at
+  startup.** That name is reserved for identity enrollment, and such a policy could never mint a
+  token its own verifier accepted. Rename or remove it before replacing the image, or the server
+  stops at startup. Every other policy keeps its meaning: an existing policy accepts
+  access-token subjects only and names no actors, as before.
 
 ### Added
 
