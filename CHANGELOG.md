@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [2.9.1] - 2026-12-01
+
+**Upgrade notes.** No database migration and no settings change. Replace the image with
+`ghcr.io/cheftaco/oathweave:2.9.1`; rolling back to 2.9.0 is safe (same schema).
+
+### Security
+
+- **The container image and the package lock now carry `cross-spawn` 7.1.2
+  (GHSA-ghv9-86vm-4v8m, CVE-2026-137199).** `cross-spawn` 7.0.6 could pass unescaped arguments
+  to a shell when spawning batch files, a command injection that affects Windows only. The image
+  runs on Linux and was not exploitable, but it shipped the locked 7.0.6 in `/app/node_modules`,
+  which scanners report as critical. Both package locks now resolve 7.1.2, which fixes it; no
+  code changed.
+
 ## [2.9.0] - 2026-11-29
 
 **Upgrade notes.** Replace the image with `ghcr.io/cheftaco/oathweave:2.9.0`. No database
