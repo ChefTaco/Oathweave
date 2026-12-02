@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [2.9.2] - 2026-12-02
+
+**Upgrade notes.** No database migration and no settings change. Replace the image with
+`ghcr.io/cheftaco/oathweave:2.9.2`; rolling back to 2.9.1 is safe (same schema).
+
+### Security
+
+- Security: OpenSSL 4.0.4 in the image (CVE-2026-107494, CVE-2026-124709). No behaviour change.
+  The image now builds on the `hive-node-runtime` 26.13.1-2 base image, which requires
+  `openssl-4.0`, `openssl-4.0-libssl` and `openssl-4.0-libcrypto` 4.0.4-r0 or later.
+
 ## [2.9.1] - 2026-12-01
 
 **Upgrade notes.** No database migration and no settings change. Replace the image with
