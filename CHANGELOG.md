@@ -74,6 +74,13 @@ The Swagger UI page at `/api/docs` answers 404 when `NODE_ENV=production`; set
   security policy. In production the page now answers 404 unless `IAM_API_DOCS_UI=true`; when
   it is served, the CDN bundle is pinned to one version and a content security policy limits
   the page to that CDN and this server. `/api/docs/openapi.json` is always served.
+- **Changing the password and step-up count wrong passwords.** `POST /auth/password` checked
+  the current password with no limit, and `POST /auth/step-up` only had its per-address request
+  limit, so a stolen session could be used to guess the account's password. Wrong passwords,
+  codes and passkeys on both routes are now counted like failed sign-ins (per account and
+  client address, by the stored lockout policy); an address that failed too often gets
+  `429 RATE_LIMITED` there. `POST /auth/password` also allows five wrong current passwords per
+  address in five minutes, and records `auth.password_change.failed`.
 - **The per-address sign-in limit counts failures only.** The limiters on `POST /auth/login`,
   `POST /auth/mfa/challenge` and the two passkey sign-in routes counted every request, so
   somebody signing in correctly several times in a window was refused. A request is still

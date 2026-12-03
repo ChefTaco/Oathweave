@@ -517,8 +517,19 @@ authRouter.get('/me', authMiddleware, async (c) => {
   return c.json({ user })
 })
 
+/** Refuses a signed-in caller whose address has failed too often for this account. */
+function tooManyFailures(): ApiError {
+  return new ApiError(429, 'RATE_LIMITED', 'Too many failed attempts. Please try again later.')
+}
+
 // POST /password
-authRouter.post('/password', authMiddleware, async (c) => {
+// A session does not prove knowledge of the password, so the current password is a credential
+// check like sign-in: wrong ones are throttled per address and counted per account and address.
+authRouter.post(
+  '/password',
+  authMiddleware,
+  rateLimitMiddleware({ keyPrefix: 'rl:password-change', max: 5, windowMs: 300_000, authAttempt: true, failuresOnly: true }),
+  async (c) => {
   const principal = c.get('principal')
   const { currentPassword, newPassword } = await parseBody(
     c,
@@ -528,16 +539,37 @@ authRouter.post('/password', authMiddleware, async (c) => {
   const user = await prisma.user.findUnique({ where: { id: principal.sub } })
   if (!user) throw new ApiError(404, 'NOT_FOUND', 'User not found')
 
+  const ip = getClientIp(c)
+  const lockoutPolicy = await getDefaultPolicy()
+  if ((await signInThrottleState(user.id, ip, lockoutPolicy)).blocked) throw tooManyFailures()
+
   const valid = await verifyPassword(user.passwordHash, currentPassword)
-  if (!valid)
+  if (!valid) {
+    await recordSignInFailure(user.id, ip, lockoutPolicy)
+    await logAuditEvent({
+      eventType: 'auth.password_change.failed',
+      category: 'AUTHENTICATION',
+      actorId: principal.sub,
+      actorType: principal.actorType,
+      actorEmail: principal.email,
+      ipAddress: ip,
+      action: 'password_change',
+      outcome: 'FAILURE',
+      detail: { reason: 'invalid_password' },
+      source: 'iam-api',
+    })
     throw new ApiError(
       401,
       'INVALID_CREDENTIALS',
       'Current password is incorrect',
     )
+  }
+  // The caller knows the password: the rest is about the new one and does not count as a failure.
+  authAttemptSucceeded(c)
+  await clearSignInFailures(user.id, ip)
 
   // Validate against password policy
-  const policy = await getDefaultPolicy()
+  const policy = lockoutPolicy
   const policyErrors = validatePasswordPolicy(newPassword, policy)
   if (policyErrors.length > 0) {
     throw new ApiError(
@@ -605,14 +637,15 @@ authRouter.post('/password', authMiddleware, async (c) => {
     actorId: principal.sub,
     actorType: principal.actorType,
     actorEmail: principal.email,
-    ipAddress: getClientIp(c),
+    ipAddress: ip,
     action: 'password_change',
     outcome: 'SUCCESS',
     source: 'iam-api',
   })
 
   return c.json({ success: true })
-})
+  },
+)
 
 // GET /public-key — public RS256 key for JWT verification
 authRouter.get('/public-key', async (c) => {
@@ -1237,6 +1270,7 @@ authRouter.post(
     max: 5,
     windowMs: 300_000,
     authAttempt: true,
+    failuresOnly: true,
   }),
   async (c) => {
     const principal = c.get('principal')
@@ -1265,7 +1299,12 @@ authRouter.post(
     if (!user?.active || accountLockActive(user.lockedUntil)) {
       throw new ApiError(403, 'FORBIDDEN', 'User not found')
     }
+    // Wrong passwords, codes and passkeys here are counted like failed sign-ins: per account and
+    // client address, so a stolen session cannot be used to guess the password without limit.
+    const lockoutPolicy = await getDefaultPolicy()
+    if ((await signInThrottleState(user.id, ip, lockoutPolicy)).blocked) throw tooManyFailures()
     const stepUpFailed = async (reason: string): Promise<void> => {
+      await recordSignInFailure(user.id, ip, lockoutPolicy)
       await logAuditEvent({
         eventType: 'auth.step_up_failed',
         category: 'AUTHENTICATION',
@@ -1301,7 +1340,7 @@ authRouter.post(
       if (
         isPasswordExpired(
           user.passwordChangedAt,
-          (await getDefaultPolicy()).maxAgeDays,
+          lockoutPolicy.maxAgeDays,
         )
       )
         throw new ApiError(403, 'PASSWORD_EXPIRED', 'Your password has expired')
@@ -1314,7 +1353,12 @@ authRouter.post(
 
       // If MFA is enabled, also verify TOTP
       if (user.mfaEnabled && body.assertion) {
-        await verifyStepUpPasskey(user.id, principal.sessionId, body.assertion)
+        try {
+          await verifyStepUpPasskey(user.id, principal.sessionId, body.assertion)
+        } catch (error) {
+          await stepUpFailed('Invalid passkey')
+          throw error
+        }
       } else if (user.mfaEnabled) {
         if (!user.mfaSecret || !user.mfaVerifiedAt)
           return c.json(
@@ -1341,6 +1385,8 @@ authRouter.post(
 
     // Mark session as step-up verified
     await completeStepUp(principal.sessionId)
+    authAttemptSucceeded(c)
+    await clearSignInFailures(user.id, ip)
 
     await logAuditEvent({
       eventType: 'auth.step_up_verified',
