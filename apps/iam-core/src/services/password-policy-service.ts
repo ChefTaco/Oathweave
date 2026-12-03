@@ -1,5 +1,6 @@
 import argon2 from 'argon2'
 import { prisma } from '../db/client.js'
+import { withArgon2Slot } from './argon2-gate.js'
 
 const ARGON2_OPTIONS: argon2.Options = {
   type: argon2.argon2id,
@@ -102,12 +103,15 @@ export async function checkPasswordHistory(
   })
 
   for (const entry of history) {
-    try {
-      const match = await argon2.verify(entry.hash, newPassword, ARGON2_OPTIONS)
-      if (match) return true
-    } catch {
-      // Invalid hash format — skip
-    }
+    const match = await withArgon2Slot(async () => {
+      try {
+        return await argon2.verify(entry.hash, newPassword, ARGON2_OPTIONS)
+      } catch {
+        // Invalid hash format — skip
+        return false
+      }
+    })
+    if (match) return true
   }
   return false
 }

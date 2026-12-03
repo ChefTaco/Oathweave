@@ -114,9 +114,56 @@ var UpdateServiceAccountSchema = z5.object({
 
 // apps/iam-core/src/schemas/system-users.ts
 import { z as z6 } from "zod";
+var RESERVED_LINUX_USERNAMES = /* @__PURE__ */ new Set([
+  "root",
+  "toor",
+  "daemon",
+  "bin",
+  "sys",
+  "sync",
+  "games",
+  "man",
+  "lp",
+  "mail",
+  "news",
+  "uucp",
+  "proxy",
+  "www-data",
+  "backup",
+  "list",
+  "irc",
+  "gnats",
+  "nobody",
+  "nogroup",
+  "adm",
+  "operator",
+  "shutdown",
+  "halt",
+  "sshd",
+  "messagebus",
+  "syslog",
+  "uuidd",
+  "tcpdump",
+  "tss",
+  "landscape",
+  "polkitd",
+  "dnsmasq",
+  "ntp",
+  "chrony",
+  "postfix",
+  "docker",
+  "wheel",
+  "sudo",
+  "admin",
+  "staff"
+]);
+var RESERVED_LINUX_USERNAME_PREFIXES = ["systemd-", "systemd_"];
+function isReservedLinuxUsername(name) {
+  return RESERVED_LINUX_USERNAMES.has(name) || RESERVED_LINUX_USERNAME_PREFIXES.some((prefix) => name.startsWith(prefix)) || name === "systemd";
+}
 var CreateSystemUserSchema = z6.object({
   userId: z6.string().min(1),
-  linuxUsername: z6.string().min(1).max(32).regex(/^[a-z][a-z0-9_-]*$/),
+  linuxUsername: z6.string().min(1).max(32).regex(/^[a-z][a-z0-9_-]*$/).refine((name) => !isReservedLinuxUsername(name), { message: "This Linux username is reserved for the system" }),
   sudoEnabled: z6.boolean().default(false),
   sshPublicKey: z6.string().optional(),
   authorizedHosts: z6.array(z6.string()).default([])

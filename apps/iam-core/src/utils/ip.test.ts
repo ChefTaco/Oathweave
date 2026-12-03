@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { getClientIp, parseTrustedProxyIps, resolveClientIp, trustedProxyList } from './ip.js'
+import { getClientIp, parseTrustedProxyIps, resetClientAddressWarnings, resolveClientIp, trustRealIpHeader, trustedProxyList } from './ip.js'
 
 function mockContext(headers: Record<string, string | undefined> = {}) {
   return {
@@ -70,9 +70,48 @@ describe('getClientIp', () => {
     expect(resolveClientIp({ forwarded: '  1.1.1.1 ,  9.8.7.6 ' }, '127.0.0.1', proxy)).toBe('9.8.7.6')
   })
 
-  it('falls back to trusted x-real-ip only when x-forwarded-for is absent', () => {
-    expect(resolveClientIp({ realIp: '10.0.0.1' }, '127.0.0.1', proxy)).toBe('10.0.0.1')
-    expect(resolveClientIp({ forwarded: '', realIp: '10.0.0.1' }, '127.0.0.1', proxy)).toBe('10.0.0.1')
+  it('does not read x-real-ip unless asked to, even from a trusted proxy', () => {
+    // A proxy that forwards a caller's own X-Real-IP unchanged must not let the caller pick its address.
+    expect(resolveClientIp({ realIp: '10.0.0.1' }, '127.0.0.1', proxy)).toBe('127.0.0.1')
+    expect(resolveClientIp({ forwarded: '', realIp: '10.0.0.1' }, '127.0.0.1', proxy)).toBe('127.0.0.1')
+    expect(trustRealIpHeader(undefined)).toBe(false)
+    expect(trustRealIpHeader('false')).toBe(false)
+    expect(trustRealIpHeader('true')).toBe(true)
+  })
+
+  it('falls back to trusted x-real-ip, when asked to, only when x-forwarded-for is absent', () => {
+    const asked = { trustRealIp: true }
+    expect(resolveClientIp({ realIp: '10.0.0.1' }, '127.0.0.1', proxy, asked)).toBe('10.0.0.1')
+    expect(resolveClientIp({ forwarded: '', realIp: '10.0.0.1' }, '127.0.0.1', proxy, asked)).toBe('10.0.0.1')
+    expect(resolveClientIp({ forwarded: '198.51.100.7', realIp: '10.0.0.1' }, '127.0.0.1', proxy, asked)).toBe('198.51.100.7')
+    // Never from a peer that is not a trusted proxy.
+    expect(resolveClientIp({ realIp: '10.0.0.1' }, '203.0.113.10', proxy, asked)).toBe('203.0.113.10')
+  })
+
+  it('says once when a forwarding header was ignored for want of configuration', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      resetClientAddressWarnings()
+      // A reverse proxy on a private address, and no TRUSTED_PROXY_IPS.
+      resolveClientIp({ forwarded: '198.51.100.7' }, '10.0.0.5', [])
+      resolveClientIp({ forwarded: '198.51.100.8' }, '10.0.0.5', [])
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(String(warn.mock.calls[0]![0])).toContain('TRUSTED_PROXY_IPS')
+      // A trusted proxy that sends only X-Real-IP.
+      resolveClientIp({ realIp: '198.51.100.9' }, '127.0.0.1', proxy)
+      resolveClientIp({ realIp: '198.51.100.9' }, '127.0.0.1', proxy)
+      expect(warn).toHaveBeenCalledTimes(2)
+      expect(String(warn.mock.calls[1]![0])).toContain('TRUST_X_REAL_IP')
+      // A public peer sending the header itself is not a misconfiguration and is not reported.
+      resetClientAddressWarnings()
+      warn.mockClear()
+      resolveClientIp({ forwarded: '198.51.100.7' }, '203.0.113.10', [])
+      resolveClientIp({}, '10.0.0.5', [])
+      expect(warn).not.toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+      resetClientAddressWarnings()
+    }
   })
 
   it('reads the existing comma-separated TRUSTED_PROXY_IPS format', () => {
@@ -104,7 +143,7 @@ describe('getClientIp', () => {
 
   it('skips empty forwarded entries and reads x-real-ip when only blanks were sent', () => {
     expect(resolveClientIp({ forwarded: '198.51.100.7, , 10.0.0.2,' }, '127.0.0.1', ['127.0.0.1', '10.0.0.2'])).toBe('198.51.100.7')
-    expect(resolveClientIp({ forwarded: ' , ', realIp: '198.51.100.9' }, '127.0.0.1', proxy)).toBe('198.51.100.9')
+    expect(resolveClientIp({ forwarded: ' , ', realIp: '198.51.100.9' }, '127.0.0.1', proxy, { trustRealIp: true })).toBe('198.51.100.9')
   })
 
   it('reads at most 32 hops of a forwarded chain', () => {

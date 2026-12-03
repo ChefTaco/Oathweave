@@ -4,6 +4,7 @@ import { nanoid } from 'nanoid'
 import { prisma } from '../db/client.js'
 import { ApiError } from '../types/index.js'
 import { checkIpAllowlist } from '../utils/ip-allowlist.js'
+import { gatedArgon2Verify } from './argon2-gate.js'
 
 const ARGON2_OPTIONS: argon2.Options = {
   type: argon2.argon2id,
@@ -117,7 +118,7 @@ export async function authenticateServiceAccount(
   })
 
   for (const sa of candidates) {
-    const match = await argon2.verify(sa.apiKeyHash, rawApiKey, ARGON2_OPTIONS)
+    const match = await gatedArgon2Verify(sa.apiKeyHash, rawApiKey, ARGON2_OPTIONS)
     if (match) {
       // Check expiry
       if (sa.expiresAt && sa.expiresAt < new Date()) {

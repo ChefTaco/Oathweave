@@ -99,6 +99,47 @@ describe('IamVerifier', () => {
       expect(principal.sessionId).toBe('sess-1')
     })
 
+    describe('other tokens the same key signs', () => {
+      const sign = (claims: Record<string, unknown>, audience?: string) => {
+        const jwt = new SignJWT(claims)
+          .setProtectedHeader({ alg: 'RS256' })
+          .setSubject('user-1')
+          .setIssuer('test-issuer')
+          .setIssuedAt()
+          .setExpirationTime('5m')
+          .setJti('jti-other')
+        if (audience) jwt.setAudience(audience)
+        return jwt.sign(privateKey)
+      }
+
+      it('refuses a sign-in challenge issued before the second factor', async () => {
+        const token = await sign({ purpose: 'mfa_challenge', email: 'alice@example.com', username: 'alice', passwordVersion: 0 })
+        await expect(verifier.verify(token)).rejects.toThrow('IAM token verification failed')
+      })
+
+      it('refuses a browser session cookie and an authorization ticket', async () => {
+        await expect(verifier.verify(await sign({ purpose: 'browser_sso', sessionId: 'sess-1' }, 'fixture-browser'))).rejects.toThrow('IAM token verification failed')
+        await expect(verifier.verify(await sign({ purpose: 'authorize_login', bnd: 'fixture', rat: 1 }, 'fixture-ticket'))).rejects.toThrow('IAM token verification failed')
+      })
+
+      it('refuses a token that states a purpose even when it also carries access claims', async () => {
+        const token = await sign({ purpose: 'mfa_challenge', actorType: 'USER', roles: ['ADMIN'], permissions: ['*'] })
+        await expect(verifier.verify(token)).rejects.toThrow('not an access token')
+      })
+
+      it('refuses an ID token and any token without the access claims', async () => {
+        await expect(verifier.verify(await sign({ email: 'alice@example.com', nonce: 'fixture' }))).rejects.toThrow('required access-token claims are missing')
+        await expect(verifier.verify(await sign({ actorType: 'USER', roles: 'ADMIN', permissions: [] }))).rejects.toThrow('IAM token verification failed')
+        await expect(verifier.verify(await sign({ actorType: 'ROOT', roles: [], permissions: [] }))).rejects.toThrow('IAM token verification failed')
+      })
+
+      it('does not fetch the key again for a token that verified but is not an access token', async () => {
+        const before = (PublicKeyCache as unknown as { getRefreshCount: () => number }).getRefreshCount()
+        await expect(verifier.verify(await sign({ purpose: 'browser_sso', sessionId: 'sess-1' }))).rejects.toThrow()
+        expect((PublicKeyCache as unknown as { getRefreshCount: () => number }).getRefreshCount()).toBe(before)
+      })
+    })
+
     it('rejects expired tokens after retry', async () => {
       const token = await new SignJWT({
         actorType: 'USER',
@@ -187,7 +228,7 @@ describe('IamVerifier', () => {
       await expect(wrongConsumer.verify(token)).rejects.toThrow('IAM token verification failed')
     })
 
-    it('defaults roles and permissions to empty arrays when missing', async () => {
+    it('refuses a token without roles and permissions, which every access token carries', async () => {
       const token = await new SignJWT({
         actorType: 'SERVICE_ACCOUNT',
       })
@@ -199,9 +240,7 @@ describe('IamVerifier', () => {
         .setJti('no-roles')
         .sign(privateKey)
 
-      const principal = await verifier.verify(token)
-      expect(principal.roles).toEqual([])
-      expect(principal.permissions).toEqual([])
+      await expect(verifier.verify(token)).rejects.toThrow('required access-token claims are missing')
     })
   })
 

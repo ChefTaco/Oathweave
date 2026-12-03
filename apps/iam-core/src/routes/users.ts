@@ -16,6 +16,7 @@ import {
 } from '../schemas/users.js'
 import { ApiError } from '../types/index.js'
 import { assertMayAssignRoles, assertMayManageUser, resolveActor } from '../services/privilege-guard.js'
+import { clearAccountSignInFailures } from '../services/sign-in-throttle.js'
 
 export const usersRouter = new Hono()
 
@@ -340,6 +341,7 @@ usersRouter.post('/:id/unlock', requirePermission('iam:users:write'), async (c) 
     where: { id: userId },
     data: { lockedUntil: null, failedAttempts: 0 },
   })
+  await clearAccountSignInFailures(userId)
 
   await logAuditEvent({
     eventType: 'user.unlocked',

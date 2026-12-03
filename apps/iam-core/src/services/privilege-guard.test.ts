@@ -213,6 +213,31 @@ describe('privilege guard: clients', () => {
     expect(() => guard.assertMayManageClient(superAdmin, { name: 'hive-router', grantTypes: '["client_credentials"]' }, 'rotate this client\'s secret')).not.toThrow()
   })
 
+  it('reserves token-exchange clients and the actors they may present for SUPER_ADMIN', async () => {
+    const EXCHANGE = 'urn:ietf:params:oauth:grant-type:token-exchange'
+    const before = process.env['IAM_TOKEN_EXCHANGE_POLICIES']
+    process.env['IAM_TOKEN_EXCHANGE_POLICIES'] = JSON.stringify({
+      'fixture-exchanger': { subjectAudiences: ['fixture'], audiences: { downstream: { permissions: ['downstream:read'], actors: ['fixture-runner'] } } },
+    })
+    try {
+      const actor = await guard.resolveActor(context(principalFor('user-iam-admin')))
+      // By grant type, whatever the client is called.
+      await expectEscalation(() => guard.assertMayManageClient(actor, { name: 'any-name', grantTypes: JSON.stringify(['client_credentials', EXCHANGE]) }, 'rotate this client\'s secret'))
+      await expectEscalation(() => guard.assertMayManageClient(actor, { name: 'new-client', grantTypes: [EXCHANGE] }, 'create this client'))
+      // By policy: the exchanging client and its actor, by name or by client ID, even before the grant is on them.
+      await expectEscalation(() => guard.assertMayManageClient(actor, { name: 'fixture-exchanger', grantTypes: '["client_credentials"]' }, 'change this client'))
+      await expectEscalation(() => guard.assertMayManageClient(actor, { id: 'fixture-runner', name: 'Runner', grantTypes: '["client_credentials"]' }, 'rotate this client\'s secret'))
+      await expectEscalation(() => guard.assertMayManageClient(actor, { name: 'oathweave-enrollment', grantTypes: '["client_credentials"]' }, 'change this client'))
+      // Other machine clients are judged by their permissions, as before.
+      expect(() => guard.assertMayManageClient(actor, { id: 'other', name: 'unrelated-client', grantTypes: '["client_credentials"]' }, 'change this client')).not.toThrow()
+      const superAdmin = await guard.resolveActor(context(principalFor('user-super')))
+      expect(() => guard.assertMayManageClient(superAdmin, { name: 'fixture-exchanger', grantTypes: [EXCHANGE] }, 'rotate this client\'s secret')).not.toThrow()
+    } finally {
+      if (before === undefined) delete process.env['IAM_TOKEN_EXCHANGE_POLICIES']
+      else process.env['IAM_TOKEN_EXCHANGE_POLICIES'] = before
+    }
+  })
+
   it('lets an actor manage a machine client whose permissions they hold', async () => {
     const auditor = { userId: 'x', unrestricted: false, permissions: new Set(['iam:audit:read', 'router:security-events:read']) }
     expect(() => guard.assertMayManageClient(auditor, { name: 'security-exporter', grantTypes: '["client_credentials"]' }, 'rotate this client\'s secret')).not.toThrow()

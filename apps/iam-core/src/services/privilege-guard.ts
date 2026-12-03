@@ -5,6 +5,7 @@ import { ApiError, type Principal } from '../types/index.js'
 import { clientCredentialsPermissionCeiling } from './token-service.js'
 import { parsePermissionList, userEffectiveGrants, type RoleGrant } from './effective-grants.js'
 import { isRouterProxyPrincipal, MAX_OPERATOR_HEADER_BYTES, ROUTER_PROXY_CLIENT_ID } from './router-operator.js'
+import { ENROLLMENT_ACTOR, parseTokenExchangePolicies } from './token-exchange-policy.js'
 
 export { isRouterProxyPrincipal, routerOperatorAttributed } from './router-operator.js'
 
@@ -21,6 +22,9 @@ export { parsePermissionList }
  * - Only SUPER_ADMIN may grant SUPER_ADMIN or manage a SUPER_ADMIN account.
  * - Only SUPER_ADMIN may change sign-in (authorization_code) clients or the Router's client,
  *   because controlling them means controlling other people's sign-ins.
+ * - Only SUPER_ADMIN may change a token-exchange client (one with the token-exchange grant, or
+ *   named in IAM_TOKEN_EXCHANGE_POLICIES as an exchanging client or as an actor), because its
+ *   secret mints tokens that act for other people.
  *
  * Unrestricted actors are SUPER_ADMIN holders (IAM roles also carry permissions for other
  * services, such as memory:read, which SUPER_ADMIN itself does not hold) and the Router's
@@ -158,11 +162,36 @@ export async function assertMayManageServiceAccount(actor: Actor, serviceAccount
   assertMayHoldGrants(actor, toGrants(await prisma.serviceAccountRoleAssignment.findMany({ where: { serviceAccountId }, include: { role: ROLE_FIELDS } })), action)
 }
 
+const TOKEN_EXCHANGE_GRANT = 'urn:ietf:params:oauth:grant-type:token-exchange'
+
+let exchangeParties: { raw: string | undefined; ids: ReadonlySet<string> } | undefined
+
+/** Client IDs IAM_TOKEN_EXCHANGE_POLICIES names: the exchanging clients and the actors they may present. */
+function tokenExchangeParties(): ReadonlySet<string> {
+  const raw = process.env['IAM_TOKEN_EXCHANGE_POLICIES']
+  if (exchangeParties && exchangeParties.raw === raw) return exchangeParties.ids
+  const ids = new Set<string>([ENROLLMENT_ACTOR])
+  try {
+    for (const [clientId, policy] of Object.entries(parseTokenExchangePolicies(raw))) {
+      ids.add(clientId)
+      for (const audience of Object.values(policy.audiences)) for (const actor of audience.actors) ids.add(actor)
+    }
+  } catch {
+    // The server does not start with an invalid value; here it only means no extra names.
+  }
+  exchangeParties = { raw, ids }
+  return ids
+}
+
 /** Changing a client's secret, redirect URIs or grants: see the rules at the top of this file. */
-export function assertMayManageClient(actor: Actor, client: { name: string; grantTypes: unknown }, action: string): void {
+export function assertMayManageClient(actor: Actor, client: { id?: string; name: string; grantTypes: unknown }, action: string): void {
   if (actor.unrestricted) return
   const grantTypes = parsePermissionList(client.grantTypes)
   // The device grant signs people in too.
   if (client.name === ROUTER_PROXY_CLIENT_ID || grantTypes.includes('authorization_code') || grantTypes.includes('urn:ietf:params:oauth:grant-type:device_code')) assertUnrestricted(actor, action)
+  // A token-exchange client mints tokens that act for other people; so does a client the policy
+  // lets present itself as the actor.
+  const parties = tokenExchangeParties()
+  if (grantTypes.includes(TOKEN_EXCHANGE_GRANT) || parties.has(client.name) || (client.id !== undefined && parties.has(client.id))) assertUnrestricted(actor, action)
   assertSubset(actor, clientCredentialsPermissionCeiling(client.name), action)
 }

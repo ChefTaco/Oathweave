@@ -21,7 +21,8 @@ import { setCookie } from 'hono/cookie'
 import { ApiError, type Principal } from '../types/index.js'
 import { prisma } from '../db/client.js'
 import { authMiddleware } from '../middleware/auth.js'
-import { rateLimitMiddleware } from '../middleware/rate-limit.js'
+import { authAttemptSucceeded, rateLimitMiddleware } from '../middleware/rate-limit.js'
+import { clearSignInFailures } from '../services/sign-in-throttle.js'
 import { env } from '../config/env.js'
 import { accountLockActive } from '../config/auth-limits.js'
 import { getClientIp } from '../utils/ip.js'
@@ -269,6 +270,7 @@ webauthnRouter.post(
     max: 5,
     windowMs: 300_000,
     authAttempt: true,
+    failuresOnly: true,
   }),
   async (c) => {
     const body = AuthenticationBodySchema.parse(await c.req.json())
@@ -369,6 +371,7 @@ webauthnRouter.post(
     max: 5,
     windowMs: 300_000,
     authAttempt: true,
+    failuresOnly: true,
   }),
   async (c) => {
     if (!env.IAM_PASSWORDLESS_PASSKEYS)
@@ -486,6 +489,8 @@ async function passkeySignIn(
         lastLoginIp: ip,
       },
     })
+    await clearSignInFailures(userId, ip)
+    authAttemptSucceeded(c)
     setCookie(c, 'iam_refresh', tokenPair.refreshToken, {
       httpOnly: true,
       secure: true,

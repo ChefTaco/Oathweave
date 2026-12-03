@@ -172,7 +172,11 @@ themselves trusted proxies are skipped, and the first one that is not is the cli
 its left were sent by that client and are never used, so a caller cannot choose its own address by
 sending the header. List **every** proxy tier the request passes through (for example a load
 balancer in front of the reverse proxy): a tier that is not listed is taken to be the client.
-`X-Real-IP` is read only when a trusted proxy sends no `X-Forwarded-For`.
+`X-Real-IP` is not read by default, because a proxy that does not overwrite it passes the
+caller's own value through. With `TRUST_X_REAL_IP=true` it is read when a trusted proxy sends no
+`X-Forwarded-For`. The server warns once when it ignores a forwarding header for want of
+configuration: from a private peer while `TRUSTED_PROXY_IPS` is empty, or an `X-Real-IP` from a
+trusted proxy while `TRUST_X_REAL_IP` is off.
 The walk is HiveCommon's `resolveClientAddress()` (`@hivemagnus/hive-common/rate-limit`): it
 reads at most 32 entries from the right, and addresses are normalised, so an IPv4-mapped peer
 (`::ffff:192.0.2.1`) counts as `192.0.2.1` and IPv6 is lowercase and compressed. The list is
@@ -219,10 +223,26 @@ usable and 1 otherwise, so it works as a pre-start gate. `start --no-migrate`
 refuses to start while migrations are pending, for operators who migrate as a
 separate step.
 
+### Failed sign-ins
+
+Only failed attempts are counted, and they never lock an account. After the password
+policy's `lockoutAttempts` wrong passwords or second-factor codes from one client address for
+one account (default 5), that address is refused for that account for `lockoutDurationMin`
+minutes (default 15), whatever it presents; the account's owner keeps signing in from any
+other address, with the password, a passkey or a second factor. An IPv6 address counts as its
+/64 network. Failures from other addresses only slow the account's next password sign-ins, by
+3 seconds at most. A correct sign-in forgets the failures of its own address, and they are
+forgotten in any case once `lockoutDurationMin` has passed. Independently, one address is
+refused after `RATE_LIMIT_MAX_ATTEMPTS` failed sign-ins in `RATE_LIMIT_WINDOW_MS` (default 5 in
+15 minutes), whatever accounts it names; correct sign-ins do not use up that budget. Only an
+administrator's lock (`POST /users/:id/lock`) refuses an account everywhere; unlocking also
+clears the account's failure counts. Set `TRUSTED_PROXY_IPS` when a reverse proxy is in front,
+otherwise every client shares the proxy's address and its budget.
+
 `start --relax-auth-limits`, or `RELAX_AUTH_LIMITS=true` for containers, is for
 testing only. Sign-in, MFA, passkey and step-up throttles stay enabled with a
-ceiling of 10000 attempts per window, and failed passwords or MFA codes neither
-count against an account nor lock it. Failure locks already on an account are
+ceiling of 10000 attempts per window, and failed passwords or MFA codes are not
+counted at all. Failure locks left on an account by an older release are
 ignored while the mode is on; administrator locks, the password recovery
 throttles and all credential checks still apply. Nothing is written to the
 stored password policy or to accounts, so removing the flag restores normal
@@ -273,8 +293,9 @@ page where people enter the code. The device calls `POST /api/v1/oauth/device_au
 shows `user_code` and `verification_uri`, and polls `POST /api/v1/oauth/token`; the page reads the
 request with `GET /api/v1/oauth/device?user_code=` and approves or denies it with
 `POST /api/v1/oauth/device` for the signed-in person.
-The OpenAPI document is served at `/api/docs/openapi.json`, with Swagger UI at
-`/api/docs`.
+The OpenAPI document is served at `/api/docs/openapi.json`. The Swagger UI page at `/api/docs`
+loads its script from a public CDN (one pinned version), so with `NODE_ENV=production` it
+answers 404 unless `IAM_API_DOCS_UI=true` is set.
 
 Token exchange (RFC 8693) lets a suite service that holds a person's token trade it at
 `POST /api/v1/oauth/token` (`grant_type=urn:ietf:params:oauth:grant-type:token-exchange`,

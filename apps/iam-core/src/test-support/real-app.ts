@@ -16,6 +16,8 @@ import { join } from 'node:path'
 
 export interface RealApp {
   request: (path: string, init?: RequestInit) => Promise<Response>
+  /** The same, from another client address (the socket peer). */
+  requestFrom: (address: string, path: string, init?: RequestInit) => Promise<Response>
   directory: string
   prisma: typeof import('../db/client.js')['prisma']
   hashSecret: (secret: string) => Promise<string>
@@ -52,11 +54,13 @@ export async function startRealApp(extraEnv: Record<string, string> = {}): Promi
   const app = createApp()
   const hashSecret = (secret: string) => argon2.hash(secret, { type: argon2.argon2id, memoryCost: 1024, timeCost: 1, parallelism: 1 })
 
-  const request = (path: string, init: RequestInit = {}) =>
-    Promise.resolve(app.request(path, init, { incoming: { socket: { remoteAddress: '198.51.100.20' } } }))
+  const requestFrom = (address: string, path: string, init: RequestInit = {}) =>
+    Promise.resolve(app.request(path, init, { incoming: { socket: { remoteAddress: address } } }))
+  const request = (path: string, init: RequestInit = {}) => requestFrom('198.51.100.20', path, init)
 
   return {
     request,
+    requestFrom,
     directory,
     prisma,
     hashSecret,

@@ -22,6 +22,12 @@ export const envSchema = z.object({
     .max(10 * 1024 * 1024)
     .default(1024 * 1024),
   TRUSTED_PROXY_IPS: z.string().default(''),
+  // Read X-Real-IP from a trusted proxy that sends no X-Forwarded-For. Off by default: a proxy
+  // that does not overwrite the header passes the caller's own value through.
+  TRUST_X_REAL_IP: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
 
   DATABASE_URL: z.string().min(1),
   REDIS_URL: z.string().default('redis://localhost:6379'),
@@ -79,12 +85,24 @@ export const envSchema = z.object({
     .default('false')
     .transform((value) => value === 'true'),
 
+  // Ceiling on argon2 computations (passwords, client secrets, API keys, recovery codes) running
+  // at once, each about 64 MiB, and on how many more may wait before a request is refused (503).
+  ARGON2_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(4),
+  ARGON2_MAX_QUEUE: z.coerce.number().int().min(1).max(10_000).default(64),
+
   // Sign in with a discoverable passkey alone (user verification required). `false` keeps
   // passkeys a second factor after the password.
   IAM_PASSWORDLESS_PASSKEYS: z
     .enum(['true', 'false'])
     .default('true')
     .transform((value) => value === 'true'),
+
+  // The Swagger UI page at /api/docs loads its assets from a public CDN. Unset: on outside
+  // production, off in production. The OpenAPI document is served either way.
+  IAM_API_DOCS_UI: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((value) => (value === undefined ? undefined : value === 'true')),
 
   IAM_AGENT_SECRET: z.string().min(16),
   IAM_MACHINE_CLIENT_POLICIES: z.string().optional(),

@@ -7,7 +7,39 @@ import { EventEmitter } from 'node:events'
 
 type Entry = { value: string; expiresAt?: number }
 const strings = new Map<string, Entry>()
-const sorted = new Map<string, number[]>()
+type Scored = { score: number; member: string }
+const sorted = new Map<string, Scored[]>()
+const sortedSet = (key: string): Scored[] => sorted.get(key) ?? (sorted.set(key, []), sorted.get(key)!)
+const bound = (value: string | number, fallback: number): number => (value === '-inf' || value === '+inf' ? fallback : Number(value))
+
+function addScored(key: string, score: number, member: string | undefined): number {
+  const entries = sortedSet(key)
+  // A pipeline `zadd` without a member (older tests) always adds; a named member is updated in place.
+  const existing = member === undefined ? undefined : entries.find((entry) => entry.member === member)
+  if (existing) {
+    existing.score = Number(score)
+    return 0
+  }
+  entries.push({ score: Number(score), member: member ?? `anonymous-${entries.length}-${Math.random()}` })
+  return 1
+}
+
+function removeByScore(key: string, max: string | number): number {
+  const entries = sortedSet(key)
+  const kept = entries.filter((entry) => entry.score > bound(max, Number.POSITIVE_INFINITY))
+  sorted.set(key, kept)
+  return entries.length - kept.length
+}
+
+/** Remove ranks `start..stop` (inclusive, negative counts from the highest score), as Redis. */
+function removeByRank(key: string, start: number, stop: number): number {
+  const entries = sortedSet(key).sort((a, b) => a.score - b.score)
+  const from = start < 0 ? Math.max(0, entries.length + start) : start
+  const to = stop < 0 ? entries.length + stop : Math.min(stop, entries.length - 1)
+  if (from > to) return 0
+  entries.splice(from, to - from + 1)
+  return to - from + 1
+}
 
 function live(key: string): Entry | undefined {
   const entry = strings.get(key)
@@ -72,6 +104,36 @@ export class FakeRedis extends EventEmitter {
     strings.set(key, { value: step, expiresAt: Date.now() + Number(ttl) })
     return 1
   }
+  async zadd(key: string, score: number, member: string): Promise<number> {
+    return addScored(key, score, member)
+  }
+  async zrem(key: string, ...members: string[]): Promise<number> {
+    const entries = sortedSet(key)
+    const kept = entries.filter((entry) => !members.includes(entry.member))
+    sorted.set(key, kept)
+    return entries.length - kept.length
+  }
+  async zremrangebyscore(key: string, _min: string | number, max: string | number): Promise<number> {
+    return removeByScore(key, max)
+  }
+  async zremrangebyrank(key: string, start: number, stop: number): Promise<number> {
+    return removeByRank(key, start, stop)
+  }
+  async zrangebyscore(key: string, min: string | number, max: string | number): Promise<string[]> {
+    const low = bound(min, Number.NEGATIVE_INFINITY)
+    const high = bound(max, Number.POSITIVE_INFINITY)
+    return sortedSet(key).filter((entry) => entry.score >= low && entry.score <= high).sort((a, b) => a.score - b.score).map((entry) => entry.member)
+  }
+  /** Whole-set reads only (`0, -1`), which is all the server asks for. */
+  async zrange(key: string, _start: number, _stop: number): Promise<string[]> {
+    return sortedSet(key).sort((a, b) => a.score - b.score).map((entry) => entry.member)
+  }
+  async zcard(key: string): Promise<number> {
+    return sortedSet(key).length
+  }
+  async pexpire(): Promise<number> {
+    return 1
+  }
   async publish(): Promise<number> {
     return 0
   }
@@ -80,30 +142,21 @@ export class FakeRedis extends EventEmitter {
   }
   pipeline() {
     const ops: (() => unknown)[] = []
-    const set = (key: string) => sorted.get(key) ?? (sorted.set(key, []), sorted.get(key)!)
     const chain = {
       zremrangebyscore: (key: string, _min: string | number, max: string | number) => {
-        ops.push(() => sorted.set(key, set(key).filter((score) => score > Number(max))))
+        ops.push(() => removeByScore(key, max))
         return chain
       },
-      zadd: (key: string, score: number) => {
-        ops.push(() => set(key).push(Number(score)))
+      zadd: (key: string, score: number, member?: string) => {
+        ops.push(() => addScored(key, score, member))
         return chain
       },
-      /** Remove ranks `start..stop` (inclusive, negative counts from the highest score), as Redis. */
       zremrangebyrank: (key: string, start: number, stop: number) => {
-        ops.push(() => {
-          const scores = set(key).sort((a, b) => a - b)
-          const from = start < 0 ? Math.max(0, scores.length + start) : start
-          const to = stop < 0 ? scores.length + stop : Math.min(stop, scores.length - 1)
-          if (from > to) return 0
-          scores.splice(from, to - from + 1)
-          return to - from + 1
-        })
+        ops.push(() => removeByRank(key, start, stop))
         return chain
       },
       zcard: (key: string) => {
-        ops.push(() => set(key).length)
+        ops.push(() => sortedSet(key).length)
         return chain
       },
       pexpire: () => {

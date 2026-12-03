@@ -29,15 +29,21 @@ export async function startServer(): Promise<void> {
   console.log('  ✓ Audit retention started')
 
   // Hourly: drop expired authorization codes and device sign-ins (expired rows grant nothing),
-  // and revocation events past the feed's retention.
+  // revocation events past the feed's retention, and audit rows past AUDIT_MAX_AGE_DAYS.
   // The modules load on first use; the app has them loaded by then.
   const pruneGrants = async () => {
     const { cleanupExpiredCodes } = await import('./services/oauth-service.js')
     const { cleanupExpiredDeviceAuthorizations } = await import('./services/device-authorization.js')
     const { pruneRevocationEvents } = await import('./services/revocation-events.js')
+    const { pruneAuditEvents } = await import('./services/audit-db-retention.js')
     await Promise.all([cleanupExpiredCodes(), cleanupExpiredDeviceAuthorizations(), pruneRevocationEvents()])
+    // Audit rows older than AUDIT_MAX_AGE_DAYS, a bounded number per run.
+    const pruned = await pruneAuditEvents()
+    if (pruned > 0) console.log(`[audit-retention] Pruned ${pruned} expired audit row(s) from the database`)
   }
   setInterval(() => void pruneGrants().catch(() => undefined), 3_600_000).unref()
+  // Once shortly after start as well, so a server restarted often still prunes.
+  setTimeout(() => void pruneGrants().catch(() => undefined), 60_000).unref()
 
   const app = createApp()
 

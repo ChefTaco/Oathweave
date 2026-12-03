@@ -4,6 +4,7 @@ import { nanoid } from 'nanoid'
 import argon2 from 'argon2'
 import { redisConnection } from '../queue/audit-queue.js'
 import { env } from '../config/env.js'
+import { withArgon2Slot } from './argon2-gate.js'
 
 const ARGON2_OPTIONS: argon2.Options = {
   type: argon2.argon2id,
@@ -132,12 +133,15 @@ export async function verifyBackupCode(
   for (let i = 0; i < hashedCodes.length; i++) {
     const hash = hashedCodes[i]!
     if (hash === '') continue // Already used
-    try {
-      const match = await argon2.verify(hash, code, ARGON2_OPTIONS)
-      if (match) return i
-    } catch {
-      // Invalid hash format — skip
-    }
+    const match = await withArgon2Slot(async () => {
+      try {
+        return await argon2.verify(hash, code, ARGON2_OPTIONS)
+      } catch {
+        // Invalid hash format — skip
+        return false
+      }
+    })
+    if (match) return i
   }
   return -1
 }

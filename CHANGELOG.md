@@ -2,6 +2,140 @@
 
 ## [Unreleased]
 
+**Upgrade notes.** No database migration; rolling back to 2.9.3 is safe (same schema). What
+changes for operators:
+
+- **Sign-in limits.** Failed sign-ins no longer lock an account (see Security). An account
+  locked by failed sign-ins under an older release stays locked until that lock runs out (15
+  minutes by default, one day at most) or an administrator unlocks it. The stored password
+  policy's `lockoutAttempts` and `lockoutDurationMin` keep their meaning per client address,
+  and `RATE_LIMIT_MAX_ATTEMPTS` now counts failed sign-ins only. A consumer of the
+  `auth.lockout` event receives it when one address becomes refused for an account
+  (`ipAddress` names it), not when the account is locked.
+- **Audit history.** Audit rows older than `AUDIT_MAX_AGE_DAYS` (default 365) are now deleted
+  from the database, as the audit files already are, a bounded number per hour. Set a larger
+  value before upgrading to keep more history in the database. Anonymous reads no longer add
+  `api.request` audit rows.
+- **Reverse proxies that send `X-Real-IP` but no `X-Forwarded-For`.** Have the proxy send
+  `X-Forwarded-For`, or set `TRUST_X_REAL_IP=true`, before upgrading; otherwise every client
+  is seen as the proxy (one shared rate-limit budget, and per-account or per-client address
+  allowlists stop matching). The suite ingress sends `X-Forwarded-For` and is not affected.
+- **API browser.** The Swagger UI page at `/api/docs` answers 404 when `NODE_ENV=production`;
+  set `IAM_API_DOCS_UI=true` to keep it. `/api/docs/openapi.json` is unchanged.
+- **System logins.** Turning sudo on for a system login needs `iam:system:sudo`, and a login
+  cannot be mapped to `root` or another reserved Linux account. Existing logins are unchanged.
+- **Clients.** Managing a token-exchange client needs `SUPER_ADMIN`. Running the seed again no
+  longer re-enables a built-in client that was turned off.
+- **New optional settings:** `ARGON2_MAX_CONCURRENCY` (4), `ARGON2_MAX_QUEUE` (64),
+  `TRUST_X_REAL_IP` (`false`), `IAM_API_DOCS_UI` (unset). No existing setting is renamed.
+
+### Security
+
+- **Failed sign-ins can no longer lock somebody else out.** Five wrong passwords from anywhere
+  used to lock the account for every sign-in method, the passkey and the second factor
+  included, so anyone who knew a username could keep its owner out; the failure count also
+  survived the lock, so one more wrong password locked it again. Failures are now counted per
+  account and client address: after `lockoutAttempts` failures, that address is refused for
+  that account for `lockoutDurationMin` minutes and nobody else is. Failures from other
+  addresses only delay the account's next password sign-ins, by at most 3 seconds. A correct
+  sign-in forgets its own address's failures, every count ends with its window, and
+  `POST /users/:id/unlock` and a completed password reset clear the account's counts. Failed
+  sign-ins no longer write `lockedUntil`; only `POST /users/:id/lock` does, and that lock
+  still refuses every sign-in. `failedAttempts` on a user is now informational (failed
+  attempts since the last sign-in).
+- **Anonymous requests can no longer fill the audit table.** Every `/api/v1` request wrote an
+  `api.request` row into the identity database, whoever sent it, and the table was never
+  pruned, so a request loop could fill the disk that also holds users and sessions. Reads by a
+  caller nobody identified no longer add a row; other anonymous requests add at most 20 rows a
+  minute per client address (an IPv6 /64) and 300 a minute in total. Requests of a signed-in
+  user or an authenticated client, and the events sign-in, token and recovery routes record
+  themselves, are recorded as before, and every request stays in the access log.
+- **The audit table has a retention.** Rows older than `AUDIT_MAX_AGE_DAYS` are deleted hourly
+  in batches (at most 100 000 rows per run), the same age at which the daily audit files are
+  removed. A value below 1 prunes nothing from the table.
+- **The workspace SDK verifier accepts access tokens only.** `IamVerifier.verify()`
+  (`packages/iam-sdk`, not published) accepted any JWT signed with the server's key, so a
+  sign-in challenge issued before the second factor, the browser session cookie, an
+  authorization ticket or an ID token passed as an access token. It now pins RS256, refuses a
+  token that states a `purpose`, and requires `sub`, a known `actorType` and the `roles` and
+  `permissions` arrays every access token carries (a token without them used to be read as
+  having none).
+- **Access-token verification names its algorithm and refuses purpose tokens.** The server
+  verifies access tokens with RS256 only, and a token that states a `purpose` (the sign-in
+  challenge, the authorization ticket, the browser session cookie) is never accepted as an
+  access token, whatever else it carries. Tokens the server issues are unaffected.
+- **Token-exchange clients are reserved for `SUPER_ADMIN`.** Somebody with
+  `iam:clients:write` could create a client with the token-exchange grant, or rotate the secret
+  of one named in `IAM_TOKEN_EXCHANGE_POLICIES`, and so mint tokens that act for other people.
+  Creating, changing, re-keying or deleting a client that has the token-exchange grant, or that
+  the policies name as an exchanging client or as an actor, now needs `SUPER_ADMIN`, like
+  sign-in clients. Other callers get `403 PRIVILEGE_ESCALATION`.
+- **Turning sudo on for a system login needs `iam:system:sudo`.** `POST /system-users` and
+  `PATCH /system-users/:id` let anyone with `iam:users:write` set `sudoEnabled`, so the
+  permission that stands for sudo on hosts was never asked for. Turning it on now needs
+  `iam:system:sudo` (or `SUPER_ADMIN`); other callers get `403 PRIVILEGE_ESCALATION`. Logins
+  that already have sudo keep it, and turning it off needs nothing extra.
+- **A system login cannot be mapped to a reserved Linux account.** `POST /system-users` refuses
+  `root` and the accounts a distribution or its services own (`daemon`, `www-data`, `sshd`,
+  `systemd-*` and the like) with 400. Existing mappings are not changed.
+- **Running the seed again no longer turns a disabled client back on.** The seed set
+  `active: true` on the built-in `hive-router`, `security-exporter` and `example-portal`
+  clients every time it ran, undoing an administrator's `PATCH /clients/:id {"active": false}`.
+  It now sets `active` only when it creates a client. To turn one back on, use
+  `PATCH /clients/:id {"active": true}`.
+- **The API browser page is off in production.** `/api/docs` served a page on the identity
+  origin that loads `swagger-ui-dist` from a public CDN with no version pin and no content
+  security policy. In production the page now answers 404 unless `IAM_API_DOCS_UI=true`; when
+  it is served, the CDN bundle is pinned to one version and a content security policy limits
+  the page to that CDN and this server. `/api/docs/openapi.json` is always served.
+- **Changing the password and step-up count wrong passwords.** `POST /auth/password` checked
+  the current password with no limit, and `POST /auth/step-up` only had its per-address request
+  limit, so a stolen session could be used to guess the account's password. Wrong passwords,
+  codes and passkeys on both routes are now counted like failed sign-ins (per account and
+  client address, by the stored lockout policy); an address that failed too often gets
+  `429 RATE_LIMITED` there. `POST /auth/password` also allows five wrong current passwords per
+  address in five minutes, and records `auth.password_change.failed`.
+- **Authorization codes are stored as digests.** The `authorization_codes` table held each
+  code as issued, so a copy of the table (a backup, a read-only query) held codes that could
+  be exchanged for ten minutes. It now holds `sha256:<digest>`; a presented value of that form
+  is never accepted. No migration: codes issued just before the upgrade stay exchangeable until
+  they expire.
+- **`X-Real-IP` is no longer read by default.** A trusted proxy that sent no `X-Forwarded-For`
+  had its `X-Real-IP` believed, but most proxies pass a caller's own `X-Real-IP` through unless
+  told to overwrite it, which let a caller behind such a proxy choose the address rate limits,
+  allowlists and the audit trail use. The header is now read only with `TRUST_X_REAL_IP=true`
+  (new, default `false`). The server warns once when a trusted proxy sends only `X-Real-IP`
+  while that is off, and once when a request from a private address carries a forwarding
+  header while `TRUSTED_PROXY_IPS` is empty.
+- **Asking for password recovery again no longer voids the token already sent.** Each
+  `POST /auth/forgot-password` marked the account's earlier tokens used, so anyone who knew an
+  address could keep its owner's recovery mail from working. Pending tokens now stay valid
+  until used or expired; an account has at most three pending, and a further request issues
+  nothing and answers the same. A completed reset ends the account's other pending tokens.
+- **`POST /auth/forgot-password` takes as long for an unknown address.** Issuing and delivering
+  a token made the answer for a registered address measurably slower. Every answer now takes
+  at least 400 ms.
+- **The per-address sign-in limit counts failures only.** The limiters on `POST /auth/login`,
+  `POST /auth/mfa/challenge` and the two passkey sign-in routes counted every request, so
+  somebody signing in correctly several times in a window was refused. A request is still
+  counted when it arrives and is taken back when the sign-in succeeds; refused and failed
+  requests stay counted. `RATE_LIMIT_MAX_ATTEMPTS` and `RATE_LIMIT_WINDOW_MS` are unchanged.
+
+- **Rate limits group IPv6 clients by /64.** The request limiters and the failed
+  client-authentication counters keyed on the full address, so one IPv6 host (which usually
+  holds a whole /64) got a fresh budget for every address it used. Both now key IPv6 clients on
+  their /64 network; IPv4 clients are keyed as before. Existing Redis counters under the old
+  per-address keys simply run out.
+- **A ceiling on concurrent argon2 work.** Password, client-secret, API-key and recovery-code
+  checks (about 64 MiB each) now run at most `ARGON2_MAX_CONCURRENCY` at a time (default 4);
+  up to `ARGON2_MAX_QUEUE` more (default 64) wait in order and further requests are answered
+  `503 SERVER_BUSY` instead of queueing without limit. Both settings are new and optional.
+
+### Fixed
+
+- `PATCH /system-users/:id` with `authorizedHosts` answered 500: the list was not stored in the
+  form the column holds. It is saved now.
+
 ## [2.9.3] - 2026-12-03
 
 **Upgrade notes.** No database migration and no settings change. Replace the image with

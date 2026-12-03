@@ -27,6 +27,9 @@ const state = vi.hoisted(() => ({
     delete: vi.fn(),
     deleteMany: vi.fn(),
   },
+  throttle: { blocked: false, delayMs: 0 },
+  recordFailure: vi.fn(async (): Promise<{ attempts: number; blockedUntil: Date | undefined }> => ({ attempts: 1, blockedUntil: undefined })),
+  clearFailures: vi.fn(async () => {}),
   verifyPassword: vi.fn(async () => false),
   dummyVerify: vi.fn(async () => false as const),
   publish: vi.fn(async () => {}),
@@ -50,6 +53,17 @@ vi.mock('../queue/audit-queue.js', () => ({
   },
 }))
 vi.mock('../utils/ip.js', () => ({ getClientIp: () => '203.0.113.7' }))
+// The counting itself is covered by services/sign-in-throttle.test.ts and, against the real
+// routes, by routes/sign-in-throttle.test.ts. Here the routes are checked against its answers.
+vi.mock('../services/sign-in-throttle.js', () => ({
+  signInThrottleState: async () => (state.env.RELAX_AUTH_LIMITS ? { blocked: false, delayMs: 0 } : state.throttle),
+  signInDelay: async () => {},
+  recordSignInFailure: (...args: unknown[]) =>
+    state.env.RELAX_AUTH_LIMITS ? Promise.resolve({ attempts: 0, blockedUntil: undefined }) : (state.recordFailure as (...a: unknown[]) => Promise<unknown>)(...args),
+  clearSignInFailures: state.clearFailures,
+  clearAccountSignInFailures: state.clearFailures,
+  unknownAccountKey: (name: string) => `name:${name}`,
+}))
 vi.mock('../middleware/auth.js', () => ({
   authMiddleware: async (_c: Context, next: Next) => next(),
 }))
@@ -191,31 +205,35 @@ beforeEach(() => {
   state.user.findUnique.mockResolvedValue({ ...account })
   state.passwordPolicy.findFirst.mockResolvedValue(storedPolicy)
   state.verifyPassword.mockResolvedValue(false)
+  state.throttle = { blocked: false, delayMs: 0 }
+  state.recordFailure.mockResolvedValue({ attempts: 1, blockedUntil: undefined })
 })
 
 describe('failed passwords by default', () => {
-  it('count against the account and lock it at the configured limit', async () => {
+  it('count against the account and client address, and never lock the account', async () => {
     const app = await application(false)
     expect((await badPassword(app)).status).toBe(401)
+    expect(state.recordFailure).toHaveBeenLastCalledWith('fake-user', '203.0.113.7', expect.objectContaining({ lockoutAttempts: 5, lockoutDurationMin: 30 }))
     expect(state.user.update).toHaveBeenLastCalledWith({
       where: { id: 'fake-user' },
-      data: { failedAttempts: 1 },
+      data: { failedAttempts: { increment: 1 } },
     })
     expect(state.publish).not.toHaveBeenCalled()
 
-    state.user.findFirst.mockResolvedValue({ ...account, failedAttempts: 4 })
+    // The failure that makes this address refused for the account is announced; no lock is stored.
+    state.recordFailure.mockResolvedValue({ attempts: 5, blockedUntil: new Date(Date.now() + 30 * 60_000) })
     expect((await badPassword(app)).status).toBe(401)
     expect(state.user.update).toHaveBeenLastCalledWith({
       where: { id: 'fake-user' },
-      data: { failedAttempts: 5, lockedUntil: expect.any(Date) },
+      data: { failedAttempts: { increment: 1 } },
     })
     expect(state.publish).toHaveBeenCalledWith(
       'auth.lockout',
-      expect.objectContaining({ userId: 'fake-user', attempts: 5 }),
+      expect.objectContaining({ userId: 'fake-user', attempts: 5, ipAddress: '203.0.113.7', lockedUntil: expect.any(String) }),
     )
   })
 
-  it('refuse a failure-locked account even with the right password, at the cost of a real check', async () => {
+  it('refuse an administrator-locked account even with the right password, at the cost of a real check', async () => {
     const app = await application(false)
     state.verifyPassword.mockResolvedValue(true)
     state.user.findFirst.mockResolvedValue({
@@ -228,19 +246,25 @@ describe('failed passwords by default', () => {
     expect(state.user.update).not.toHaveBeenCalled()
   })
 
-  it('lock with the stored policy, not the rate-limit settings', async () => {
+  it('refuse an address that failed too often for the account, even with the right password', async () => {
+    const app = await application(false)
+    state.verifyPassword.mockResolvedValue(true)
+    state.throttle = { blocked: true, delayMs: 0 }
+    const response = await badPassword(app)
+    expect(response.status).toBe(401)
+    expect(await response.json()).toMatchObject({ error: 'INVALID_CREDENTIALS' })
+    // Verified anyway (same cost), not counted again, and the account is left alone.
+    expect(state.verifyPassword).toHaveBeenCalledTimes(1)
+    expect(state.recordFailure).not.toHaveBeenCalled()
+    expect(state.user.update).not.toHaveBeenCalled()
+    expect(state.audit).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'auth.login.failed', detail: { reason: 'too_many_failures' } }))
+  })
+
+  it('count with the stored policy, not the rate-limit settings', async () => {
     const app = await application(false)
     state.passwordPolicy.findFirst.mockResolvedValue({ ...storedPolicy, lockoutAttempts: 3, lockoutDurationMin: 45 })
-    state.user.findFirst.mockResolvedValue({ ...account, failedAttempts: 1 })
     await badPassword(app)
-    expect(state.user.update).toHaveBeenLastCalledWith({ where: { id: 'fake-user' }, data: { failedAttempts: 2 } })
-    state.user.findFirst.mockResolvedValue({ ...account, failedAttempts: 2 })
-    const before = Date.now()
-    await badPassword(app)
-    const data = (state.user.update.mock.calls.at(-1) as unknown as [{ data: { failedAttempts: number; lockedUntil: Date } }])[0].data
-    expect(data.failedAttempts).toBe(3)
-    expect(data.lockedUntil.getTime() - before).toBeGreaterThanOrEqual(45 * 60_000 - 1000)
-    expect(data.lockedUntil.getTime() - before).toBeLessThanOrEqual(45 * 60_000 + 5000)
+    expect(state.recordFailure).toHaveBeenLastCalledWith('fake-user', '203.0.113.7', expect.objectContaining({ lockoutAttempts: 3, lockoutDurationMin: 45 }))
   })
 
   it('throttle the sixth sign-in attempt', async () => {
@@ -319,19 +343,28 @@ describe('failed passwords when relaxed', () => {
 })
 
 describe('second-factor attempts', () => {
-  it('lock and throttle by default', async () => {
+  it('count and throttle by default, and never lock the account', async () => {
     const app = await application(false)
     state.user.findUnique.mockResolvedValue({ ...account, failedAttempts: 4 })
     expect((await badCode(app)).status).toBe(401)
+    expect(state.recordFailure).toHaveBeenLastCalledWith('fake-user', '203.0.113.7', expect.objectContaining({ lockoutAttempts: 5 }))
     expect(state.user.update).toHaveBeenLastCalledWith({
       where: { id: 'fake-user' },
-      data: { failedAttempts: 5, lockedUntil: expect.any(Date) },
+      data: { failedAttempts: { increment: 1 } },
     })
     state.redisCount = 5
     expect((await badCode(app)).status).toBe(429)
   })
 
-  it('neither lock nor throttle at the default limit when relaxed', async () => {
+  it('refuse an address that failed too often for the account', async () => {
+    const app = await application(false)
+    state.throttle = { blocked: true, delayMs: 0 }
+    expect((await badCode(app)).status).toBe(401)
+    expect(state.recordFailure).not.toHaveBeenCalled()
+    expect(state.user.update).not.toHaveBeenCalled()
+  })
+
+  it('neither count nor throttle at the default limit when relaxed', async () => {
     const app = await application(true)
     state.user.findUnique.mockResolvedValue({ ...account, failedAttempts: 4 })
     state.redisCount = 5

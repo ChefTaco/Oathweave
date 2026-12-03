@@ -8,7 +8,6 @@ vi.mock('./env.js', () => ({ env }))
 
 const {
   accountLockActive,
-  lockoutAfterFailure,
   authAttemptCeiling,
   authLimitsRelaxed,
   relaxedAuthLimitsWarning,
@@ -32,20 +31,6 @@ describe('default authentication limits', () => {
     expect(accountLockActive(inMinutes(60 * 24 * 365), now)).toBe(true)
     expect(accountLockActive(inMinutes(-1), now)).toBe(false)
     expect(accountLockActive(null, now)).toBe(false)
-  })
-})
-
-describe('the stored lockout policy', () => {
-  it('locks at lockoutAttempts for lockoutDurationMin minutes', () => {
-    const policy = { lockoutAttempts: 3, lockoutDurationMin: 45 }
-    expect(lockoutAfterFailure(policy, 2, now)).toBeUndefined()
-    expect(lockoutAfterFailure(policy, 3, now)).toEqual(inMinutes(45))
-    expect(lockoutAfterFailure(policy, 7, now)).toEqual(inMinutes(45))
-  })
-
-  it('stays within the range the policy schema allows', () => {
-    expect(lockoutAfterFailure({ lockoutAttempts: 0, lockoutDurationMin: 0 }, 1, now)).toEqual(inMinutes(1))
-    expect(lockoutAfterFailure({ lockoutAttempts: 5, lockoutDurationMin: 99_999 }, 5, now)).toEqual(inMinutes(1440))
   })
 })
 

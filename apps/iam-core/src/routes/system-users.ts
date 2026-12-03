@@ -6,7 +6,7 @@ import { requirePermission } from '../middleware/rbac.js'
 import { logAuditEvent } from '../services/audit-service.js'
 import { getClientIp } from '../utils/ip.js'
 import { parseBody } from '../utils/validate.js'
-import { assertMayManageUser, resolveActor } from '../services/privilege-guard.js'
+import { assertMayGrantPermissions, assertMayManageUser, resolveActor } from '../services/privilege-guard.js'
 import { userTokenGrants } from '../services/effective-grants.js'
 import {
   CreateSystemUserSchema,
@@ -23,11 +23,15 @@ const constantTimeEqual = timingSafeEqualString
 
 export const systemUsersRouter = new Hono()
 
+/** The permission that stands for sudo on hosts. Turning sudo on for a login grants it. */
+const SUDO_PERMISSION = 'iam:system:sudo'
+
 /** Changing or removing a system login needs the same standing as managing its IAM user. */
-async function assertMayManageSystemUser(c: Context, systemUserId: string, action: string): Promise<void> {
-  const systemUser = await prisma.systemUser.findUnique({ where: { id: systemUserId }, select: { userId: true } })
+async function assertMayManageSystemUser(c: Context, systemUserId: string, action: string): Promise<{ sudoEnabled: boolean }> {
+  const systemUser = await prisma.systemUser.findUnique({ where: { id: systemUserId }, select: { userId: true, sudoEnabled: true } })
   if (!systemUser) throw new ApiError(404, 'NOT_FOUND', 'System user not found')
   await assertMayManageUser(await resolveActor(c), systemUser.userId, action)
+  return { sudoEnabled: systemUser.sudoEnabled }
 }
 
 // GET /system-users — IAM admin only
@@ -43,7 +47,10 @@ systemUsersRouter.get('/', authMiddleware, requirePermission('iam:system:login')
 systemUsersRouter.post('/', authMiddleware, requirePermission('iam:users:write'), async (c) => {
   const principal = c.get('principal')
   const body = await parseBody(c, CreateSystemUserSchema)
-  await assertMayManageUser(await resolveActor(c), body.userId, 'give this user a system login')
+  const actor = await resolveActor(c)
+  await assertMayManageUser(actor, body.userId, 'give this user a system login')
+  // Sudo on hosts is a permission of its own: only somebody who holds it may hand it out.
+  if (body.sudoEnabled) assertMayGrantPermissions(actor, [SUDO_PERMISSION], 'enable sudo for this system login')
 
   const existing = await prisma.systemUser.findFirst({
     where: { OR: [{ userId: body.userId }, { linuxUsername: body.linuxUsername }] },
@@ -82,12 +89,15 @@ systemUsersRouter.patch('/:id', authMiddleware, requirePermission('iam:users:wri
   const principal = c.get('principal')
   const suId = c.req.param('id')
   const body = await parseBody(c, UpdateSystemUserSchema)
-  await assertMayManageSystemUser(c, suId, 'change this system login')
+  const current = await assertMayManageSystemUser(c, suId, 'change this system login')
+  // Turning sudo on needs the sudo permission; leaving it as it is, or turning it off, does not.
+  if (body.sudoEnabled === true && !current.sudoEnabled)
+    assertMayGrantPermissions(await resolveActor(c), [SUDO_PERMISSION], 'enable sudo for this system login')
 
   const data: Record<string, unknown> = {}
   if (body.sudoEnabled !== undefined) data['sudoEnabled'] = body.sudoEnabled
   if (body.sshPublicKey !== undefined) data['sshPublicKey'] = body.sshPublicKey
-  if (body.authorizedHosts !== undefined) data['authorizedHosts'] = body.authorizedHosts
+  if (body.authorizedHosts !== undefined) data['authorizedHosts'] = JSON.stringify(body.authorizedHosts)
 
   const systemUser = await prisma.systemUser.update({ where: { id: suId }, data })
 

@@ -279,8 +279,13 @@ export async function verifyAccessToken(token: string): Promise<AccessTokenPaylo
   const verificationKeys = createLocalJWKSet(await getPublishedSigningJwks())
   try {
     const { payload } = await jwtVerify(token, verificationKeys, {
+      algorithms: ['RS256'],
       issuer: [...new Set([env.JWT_ISSUER, ...[...Object.keys(browserClientPolicies), ...browserIssuedMachineClients()].map(id=>issuerForClient(id,env.JWT_ISSUER)), ...((process.env.IAM_ENROLLMENT_PRODUCTS_JSON || process.env.IAM_ENROLLMENT_INSTALLATIONS_JSON) ? [issuerForClient('oathweave-enrollment', env.JWT_ISSUER)] : [])])],
     })
+    // The same key signs the sign-in challenge, the authorization ticket and the browser session
+    // cookie. Each states its `purpose`; an access token states none, so none of them can be
+    // presented as one, whatever other claims it carries.
+    if (payload['purpose'] !== undefined) throw new Error('Not an access token')
     const access = payload as AccessTokenPayload
     if (payload.iss !== issuerForClient(access.clientId, env.JWT_ISSUER)) throw new Error('Access-token issuer does not match its client')
     if (access.clientId && browserClientPolicies[access.clientId] && payload.aud !== browserClientPolicies[access.clientId]!.audience) throw new Error('Invalid resource audience')

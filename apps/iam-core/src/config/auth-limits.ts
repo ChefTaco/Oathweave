@@ -16,32 +16,17 @@ export function authAttemptCeiling(configured: number): number {
 }
 
 /**
- * The longest lock a failed sign-in can set: the password policy's `lockoutDurationMin` is at most
- * 1440 minutes (see schemas/password-policy.ts). Administrator locks last a year.
+ * The longest a failed sign-in is remembered: the password policy's `lockoutDurationMin` is at
+ * most 1440 minutes (see schemas/password-policy.ts). Administrator locks last a year. Failed
+ * sign-ins no longer set `lockedUntil` (see services/sign-in-throttle.ts); releases before that
+ * did, for at most this long.
  */
 export const MAX_FAILURE_LOCK_MS = 1440 * 60_000
 
 /**
- * When the stored password policy locks an account after `attempts` consecutive failures, the
- * time the lock ends; otherwise undefined. Sign-in and the MFA challenge both use it, so the
- * policy's `lockoutAttempts` and `lockoutDurationMin` are what an administrator edits.
- */
-export function lockoutAfterFailure(
-  policy: { lockoutAttempts: number; lockoutDurationMin: number },
-  attempts: number,
-  now: Date = new Date(),
-): Date | undefined {
-  const threshold = Math.max(1, Math.trunc(policy.lockoutAttempts))
-  if (attempts < threshold) return undefined
-  const minutes = Math.min(Math.max(1, Math.trunc(policy.lockoutDurationMin)), MAX_FAILURE_LOCK_MS / 60_000)
-  return new Date(now.getTime() + minutes * 60_000)
-}
-
-/**
- * Whether an account lock currently denies access. Failed credentials lock an
- * account for at most MAX_FAILURE_LOCK_MS (older releases used one rate-limit
- * window), so relaxed mode ignores only locks that short. Longer locks are
- * administrator actions and are always enforced. The stored lock is left
+ * Whether an account lock currently denies access. Older releases locked an account after failed
+ * credentials for at most MAX_FAILURE_LOCK_MS, so relaxed mode ignores only locks that short.
+ * Longer locks are administrator actions and are always enforced. The stored lock is left
  * untouched, so normal enforcement resumes with the flag off.
  */
 export function accountLockActive(
@@ -59,7 +44,7 @@ export function relaxedAuthLimitsWarning(): string {
     rule,
     '!! WARNING: AUTHENTICATION LIMITS ARE RELAXED (--relax-auth-limits / RELAX_AUTH_LIMITS=true)',
     `!! Sign-in, MFA and step-up throttles allow ${RELAXED_AUTH_ATTEMPT_CEILING} attempts per window.`,
-    '!! Failed passwords and MFA codes do not lock accounts. Administrator locks still apply.',
+    '!! Failed passwords and MFA codes are not counted. Administrator locks still apply.',
     '!! For testing only. Do not expose this instance to untrusted networks.',
     rule,
   ].join('\n')

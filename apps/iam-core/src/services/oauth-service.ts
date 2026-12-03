@@ -73,6 +73,28 @@ export interface AuthorizeResult {
  * Validate an authorization request and generate an authorization code.
  * Called after the user has authenticated and consented.
  */
+const STORED_CODE_PREFIX = 'sha256:'
+
+/**
+ * What the database holds for an authorization code: its SHA-256, never the code. A copy of the
+ * table (a backup, a read-only query) therefore holds nothing that can be exchanged.
+ */
+export function storedAuthorizationCode(code: string): string {
+  return `${STORED_CODE_PREFIX}${createHash('sha256').update(code).digest('hex')}`
+}
+
+/**
+ * The row for a presented code. Codes issued by a release that stored them as they were stay
+ * exchangeable for their ten minutes; a presented value that looks like a stored digest is never
+ * looked up as it is, so a digest read from the table is not a code.
+ */
+async function findAuthorizationCode(code: string) {
+  const include = { user: true, client: true } as const
+  const hashed = await prisma.authorizationCode.findUnique({ where: { code: storedAuthorizationCode(code) }, include })
+  if (hashed || code.startsWith(STORED_CODE_PREFIX)) return hashed
+  return prisma.authorizationCode.findUnique({ where: { code }, include })
+}
+
 export async function createAuthorizationCode(
   userId: string,
   params: AuthorizeParams,
@@ -126,7 +148,7 @@ export async function createAuthorizationCode(
 
   await prisma.authorizationCode.create({
     data: {
-      code,
+      code: storedAuthorizationCode(code),
       clientId: params.clientId,
       userId,
       redirectUri: params.redirectUri,
@@ -302,13 +324,7 @@ export async function exchangeAuthorizationCode(
   }
 
   // Find and validate the authorization code
-  const authCode = await prisma.authorizationCode.findUnique({
-    where: { code: params.code },
-    include: {
-      user: true,
-      client: true,
-    },
-  })
+  const authCode = await findAuthorizationCode(params.code)
 
   if (!authCode) {
     throw new ApiError(400, 'INVALID_GRANT', 'Authorization code is invalid')
