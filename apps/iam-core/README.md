@@ -154,8 +154,8 @@ directory; prefer absolute paths.
 
 `hive-iam-server env-schema` prints the full list as JSON. Further options
 (token lifetimes, rate limits, previous signing keys for rotation,
-`IAM_MACHINE_CLIENT_POLICIES`, `IAM_MACHINE_CLIENT_SECRETS`, the deprecated
-`IAM_LEGACY_ROUTER_OPERATOR_HEADER`) are described in [`.env.example`](.env.example).
+`IAM_MACHINE_CLIENT_POLICIES`, `IAM_MACHINE_CLIENT_SECRETS`, `IAM_TOKEN_EXCHANGE_POLICIES`, the
+deprecated `IAM_LEGACY_ROUTER_OPERATOR_HEADER`) are described in [`.env.example`](.env.example).
 
 A missing or invalid setting, or an unreachable Redis, stops the server with a
 single line naming the variable or dependency and the fix, and exit code 1.
@@ -302,7 +302,10 @@ Token exchange (RFC 8693) lets a suite service that holds a person's token trade
 `subject_token`, `subject_token_type`, `audience`, optional `scope`) for a short-lived token
 addressed to one downstream service, narrowed to the permissions `IAM_TOKEN_EXCHANGE_POLICIES`
 lists for that audience which the person still holds. Only confidential clients with the
-token-exchange grant and a policy may exchange. The token:
+token-exchange grant and a policy may exchange. A client the installation manages
+(`IAM_MACHINE_CLIENT_SECRETS`) needs only the policy entry: the start that finds the entry gives
+the client the grant, and the start that finds it gone takes the grant away. A client registered
+by hand needs the grant on its own record as well. The token:
 
 - names the person (`sub`), the client it was issued to (`clientId`) and who acts for the person
   (`act.sub`, RFC 8693 §4.1); it shares the person's session, so signing out revokes it;

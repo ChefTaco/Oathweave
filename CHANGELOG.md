@@ -54,9 +54,32 @@ changes for operators:
   on `/auth/*` self-service routes, on passkey or device routes, or to enroll identities must
   use the person's own token there.
 - **Discovery.** `grant_types_supported` always lists the token-exchange grant.
+- **Managed machine clients and token exchange.** A client listed in
+  `IAM_MACHINE_CLIENT_SECRETS` that has an entry under its ID in `IAM_TOKEN_EXCHANGE_POLICIES`
+  receives the token-exchange grant at start (see Added). An installation that names such a
+  client in both settings today could not use the exchange and now can after the restart;
+  nothing has to be done by hand. A managed client whose record was given that grant by hand
+  stopped the start before; it now starts, and keeps the grant only while the policy entry
+  exists.
 - **New optional settings:** `ARGON2_MAX_CONCURRENCY` (4), `ARGON2_MAX_QUEUE` (64),
   `TRUST_X_REAL_IP` (`false`), `IAM_API_DOCS_UI` (unset), `IAM_LEGACY_ROUTER_OPERATOR_HEADER`
   (`false`, deprecated). No existing setting is renamed.
+
+### Added
+
+- **A managed machine client can use token exchange.** A client the installation manages
+  through `IAM_MACHINE_CLIENT_SECRETS` could not exchange a person's token (RFC 8693): the
+  exchange needs the token-exchange grant on the stored client, and a managed client with any
+  grant besides `client_credentials` stopped the start. The start-up step now owns that one
+  grant too. A managed client with an entry under its ID in `IAM_TOKEN_EXCHANGE_POLICIES` is
+  given the grant (the start log says `token exchange granted`), and one without an entry
+  has it taken away (`token exchange withdrawn`), so the stored record states what the client
+  can do and no grant outlives its policy. Everything else is as before: the policy is the
+  ceiling of what such a client may mint, a managed client still has no redirect URIs and no
+  other grant (a record with either stops the start), a managed client without a policy entry
+  exchanges nothing, and a client registered by hand exchanges only with the grant on its own
+  record. Changing such a client through the API needs `SUPER_ADMIN`, as for every
+  token-exchange client.
 
 ### Security
 
