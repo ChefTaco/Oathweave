@@ -5,7 +5,7 @@ import { ApiError, type Principal } from '../types/index.js'
 import { clientCredentialsPermissionCeiling } from './token-service.js'
 import { parsePermissionList, userEffectiveGrants, type RoleGrant } from './effective-grants.js'
 import { isRouterDelegatedPrincipal, isRouterProxyPrincipal, legacyRouterOperatorHeader, MAX_OPERATOR_HEADER_BYTES, parseRouterOperatorClaim, ROUTER_PROXY_CLIENT_ID } from './router-operator.js'
-import { ENROLLMENT_ACTOR, parseTokenExchangePolicies } from './token-exchange-policy.js'
+import { ENROLLMENT_ACTOR, parseTokenExchangePolicies, TOKEN_EXCHANGE_GRANT } from './token-exchange-policy.js'
 
 export { isRouterProxyPrincipal, routerOperatorAttributed } from './router-operator.js'
 
@@ -201,8 +201,6 @@ export async function assertMayManageServiceAccount(actor: Actor, serviceAccount
   if (actor.unrestricted) return
   assertMayHoldGrants(actor, toGrants(await prisma.serviceAccountRoleAssignment.findMany({ where: { serviceAccountId }, include: { role: ROLE_FIELDS } })), action)
 }
-
-const TOKEN_EXCHANGE_GRANT = 'urn:ietf:params:oauth:grant-type:token-exchange'
 
 let exchangeParties: { raw: string | undefined; ids: ReadonlySet<string> } | undefined
 

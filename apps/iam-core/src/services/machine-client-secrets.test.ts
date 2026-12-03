@@ -21,6 +21,8 @@ const policies = parseClientPolicies(
   }),
 )
 const secret = 'fake-machine-secret-'.padEnd(40, 'x')
+const EXCHANGE = 'urn:ietf:params:oauth:grant-type:token-exchange'
+const BOTH = JSON.stringify(['client_credentials', EXCHANGE])
 
 // A plain-text hasher keeps reconciliation tests fast; the argon2 hasher is
 // exercised separately below.
@@ -38,13 +40,13 @@ function memoryStore(records: ManagedClientRecord[] = []) {
       const found = [...byId.values()].find((record) => record.name === name)
       return found ? { id: found.id } : null
     },
-    create: async ({ id, secretHash }) => {
+    create: async ({ id, secretHash, grantTypes }) => {
       writes.push('create:' + id)
       byId.set(id, {
         id,
         name: id,
         clientType: 'confidential',
-        grantTypes: '["client_credentials"]',
+        grantTypes: JSON.stringify(grantTypes),
         redirectUris: '[]',
         secretHash,
         active: true,
@@ -53,6 +55,10 @@ function memoryStore(records: ManagedClientRecord[] = []) {
     updateSecretHash: async (id, secretHash) => {
       writes.push('update:' + id)
       byId.set(id, { ...byId.get(id)!, secretHash })
+    },
+    updateGrantTypes: async (id, grantTypes) => {
+      writes.push('grants:' + id)
+      byId.set(id, { ...byId.get(id)!, grantTypes: JSON.stringify(grantTypes) })
     },
   }
   return { store, byId, writes }
@@ -182,11 +188,78 @@ describe('machine client reconciliation', () => {
     expect(writes).toEqual([])
   })
 
+  it('never takes over a client with any grant beyond client_credentials and token exchange', async () => {
+    for (const grantTypes of [
+      [EXCHANGE],
+      ['client_credentials', EXCHANGE, 'refresh_token'],
+      ['client_credentials', 'authorization_code'],
+      ['client_credentials', 'client_credentials'],
+      [EXCHANGE, EXCHANGE],
+      ['client_credentials', 'urn:ietf:params:oauth:grant-type:device_code'],
+      [],
+    ]) {
+      for (const exchangeClients of [new Set<string>(), new Set(['fake-service'])]) {
+        const { store, writes } = memoryStore([managed({ grantTypes: JSON.stringify(grantTypes) })])
+        await expect(reconcileMachineClients({ 'fake-service': secret }, store, plainHasher, exchangeClients)).rejects.toThrow(/will not be managed/u)
+        expect(writes).toEqual([])
+      }
+    }
+    // Redirect URIs stay out, with or without a token-exchange policy.
+    const { store } = memoryStore([managed({ grantTypes: BOTH, redirectUris: '["https://client.example.com/callback"]' })])
+    await expect(reconcileMachineClients({ 'fake-service': secret }, store, plainHasher, new Set(['fake-service']))).rejects.toThrow(/will not be managed/u)
+  })
+
   it('stores an argon2 hash that verifies only the configured secret', async () => {
     const hash = await argon2Hasher.hash(secret)
     expect(hash.startsWith('$argon2id$')).toBe(true)
     expect(hash).not.toContain(secret)
     expect(await argon2Hasher.verify(hash, secret)).toBe(true)
     expect(await argon2Hasher.verify(hash, secret + 'y')).toBe(false)
+  })
+})
+
+describe('machine clients with a token-exchange policy', () => {
+  const named = new Set(['fake-service'])
+
+  it('creates a client that has a policy entry with the token-exchange grant', async () => {
+    const { store, byId } = memoryStore()
+    expect(await reconcileMachineClients({ 'fake-service': secret }, store, plainHasher, named)).toEqual([{ id: 'fake-service', outcome: 'created', active: true, tokenExchange: 'granted' }])
+    expect(byId.get('fake-service')).toMatchObject({ clientType: 'confidential', grantTypes: BOTH, redirectUris: '[]' })
+  })
+
+  it('gives the grant to an existing managed client when its policy entry appears, once', async () => {
+    const { store, byId, writes } = memoryStore([managed()])
+    expect(await reconcileMachineClients({ 'fake-service': secret }, store, plainHasher, named)).toEqual([{ id: 'fake-service', outcome: 'unchanged', active: true, tokenExchange: 'granted' }])
+    expect(byId.get('fake-service')!.grantTypes).toBe(BOTH)
+    expect(writes).toEqual(['grants:fake-service'])
+    // The next start finds the pair in place: no error, nothing to write.
+    expect(await reconcileMachineClients({ 'fake-service': secret }, store, plainHasher, named)).toEqual([{ id: 'fake-service', outcome: 'unchanged', active: true }])
+    expect(writes).toEqual(['grants:fake-service'])
+  })
+
+  it('takes the grant away when the policy entry is gone', async () => {
+    for (const stored of [BOTH, JSON.stringify([EXCHANGE, 'client_credentials'])]) {
+      const { store, byId, writes } = memoryStore([managed({ grantTypes: stored })])
+      expect(await reconcileMachineClients({ 'fake-service': secret }, store, plainHasher)).toEqual([{ id: 'fake-service', outcome: 'unchanged', active: true, tokenExchange: 'withdrawn' }])
+      expect(byId.get('fake-service')!.grantTypes).toBe('["client_credentials"]')
+      expect(writes).toEqual(['grants:fake-service'])
+    }
+  })
+
+  it('gives it only to the client the policy is filed under, and still rotates and respects deactivation', async () => {
+    const other = managed({ id: 'other-service', name: 'other-service' })
+    const { store, byId } = memoryStore([managed({ active: false, secretHash: 'hash:previous-fake-secret' }), other])
+    expect(await reconcileMachineClients({ 'fake-service': secret, 'other-service': secret }, store, plainHasher, named)).toEqual([
+      { id: 'fake-service', outcome: 'secret-updated', active: false, tokenExchange: 'granted' },
+      { id: 'other-service', outcome: 'unchanged', active: true },
+    ])
+    expect(byId.get('fake-service')).toMatchObject({ active: false, grantTypes: BOTH, secretHash: 'hash:' + secret })
+    expect(byId.get('other-service')!.grantTypes).toBe('["client_credentials"]')
+  })
+
+  it('does not touch a client that a policy names but IAM_MACHINE_CLIENT_SECRETS does not', async () => {
+    const { store, writes } = memoryStore([managed()])
+    expect(await reconcileMachineClients({}, store, plainHasher, named)).toEqual([])
+    expect(writes).toEqual([])
   })
 })
