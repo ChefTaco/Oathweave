@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Security
+
+- User replies carry an explicit set of columns. `GET /users/:id`, `POST /users` and
+  `PATCH /users/:id` returned the stored row with only the password hash removed, so a caller
+  with `iam:users:read` received the account's TOTP secret (`mfaSecret`), its backup-code
+  hashes, its sign-in address allowlist and its last sign-in address. Those five columns are no
+  longer returned to anyone. After upgrading, have accounts that use an authenticator app set
+  it up again (turn two-step sign-in off and on), because a secret read before the upgrade
+  still works.
+
 ## [2.9.2] - 2026-12-02
 
 **Upgrade notes.** No database migration and no settings change. Replace the image with
