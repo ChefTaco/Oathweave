@@ -120,6 +120,14 @@ What changes for operators:
   record. Changing such a client through the API needs `SUPER_ADMIN`, as for every client a
   token-exchange policy names.
 
+### Changed
+
+- `@hivemagnus/hive-common` is now `^0.12.1` (from `^0.11.1`). Oathweave uses its `/contracts`,
+  `/events`, `/rate-limit` and `/secrets` modules, which are the same code in both versions, so
+  nothing changes at runtime. HiveCommon 0.12.1 bounds how much its token verifier reads from a
+  JWKS endpoint; Oathweave issues tokens and verifies them with its own key, and does not use
+  that verifier.
+
 ### Security
 
 - **The `hive-router` client secret is no longer worth a `SUPER_ADMIN`.** A request made with
