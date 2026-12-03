@@ -32,13 +32,13 @@ import { getPrivateKey, getSigningKeyId } from '../utils/keys.js'
 import { logAuditEvent } from './audit-service.js'
 import type { ActorClaim } from './actor-claim.js'
 import { parsePermissionList, userTokenGrants } from './effective-grants.js'
-import { parseTokenExchangePolicies, type SubjectTokenTypeName, type TokenExchangePolicy } from './token-exchange-policy.js'
+import { parseTokenExchangePolicies, TOKEN_EXCHANGE_GRANT, type SubjectTokenTypeName, type TokenExchangePolicy } from './token-exchange-policy.js'
 import { findRefreshToken, scopeTokens, verifyAccessToken, type AccessTokenPayload } from './token-service.js'
 import { issuerForClient } from './browser-policies.js'
 import { builtinClientPolicies } from './client-policies.js'
 import { ROUTER_PROXY_CLIENT_ID } from './router-operator.js'
 
-export const TOKEN_EXCHANGE_GRANT = 'urn:ietf:params:oauth:grant-type:token-exchange'
+export { TOKEN_EXCHANGE_GRANT }
 const TOKEN_TYPE = 'urn:ietf:params:oauth:token-type:'
 export const ACCESS_TOKEN_TYPE = `${TOKEN_TYPE}access_token`
 export const REFRESH_TOKEN_TYPE = `${TOKEN_TYPE}refresh_token`
