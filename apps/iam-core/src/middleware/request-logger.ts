@@ -3,6 +3,7 @@ import { logAuditEvent } from '../services/audit-service.js'
 import { getClientIp } from '../utils/ip.js'
 import { readRequestId } from '@hivemagnus/hive-common/contracts'
 import { addressKey, createRateLimiter } from '@hivemagnus/hive-common/rate-limit'
+import { actingPartyOf, withActingParty } from '../services/acting-party.js'
 
 const SKIP_PATHS = ['/api/v1/health', '/api/v1/auth/public-key']
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
@@ -50,7 +51,9 @@ export const requestLoggerMiddleware: MiddlewareHandler = async (c, next) => {
   // Only a well-formed caller request ID reaches the audit record (x-request-id, or its aliases).
   const requestId = readRequestId((name) => c.req.header(name))
 
-  await logAuditEvent({
+  // This runs after the route, outside the scope the auth middleware opened, so the acting party
+  // (a delegated token's actor, or the Router's operator claim) is added here.
+  await logAuditEvent(withActingParty({
     eventType: 'api.request',
     category: 'ADMIN',
     actorId: principal?.sub,
@@ -62,5 +65,5 @@ export const requestLoggerMiddleware: MiddlewareHandler = async (c, next) => {
     outcome: status >= 400 ? (status === 403 ? 'DENIED' : 'FAILURE') : 'SUCCESS',
     detail: { status, duration, method: c.req.method, path, ...(requestId ? { requestId } : {}) },
     source: 'iam-api',
-  })
+  }, principal ? actingPartyOf(principal, c.req.header('x-hive-operator')) : undefined))
 }

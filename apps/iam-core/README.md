@@ -154,8 +154,8 @@ directory; prefer absolute paths.
 
 `hive-iam-server env-schema` prints the full list as JSON. Further options
 (token lifetimes, rate limits, previous signing keys for rotation,
-`IAM_MACHINE_CLIENT_POLICIES`, `IAM_MACHINE_CLIENT_SECRETS`) are described in
-[`.env.example`](.env.example).
+`IAM_MACHINE_CLIENT_POLICIES`, `IAM_MACHINE_CLIENT_SECRETS`, the deprecated
+`IAM_LEGACY_ROUTER_OPERATOR_HEADER`) are described in [`.env.example`](.env.example).
 
 A missing or invalid setting, or an unreachable Redis, stops the server with a
 single line naming the variable or dependency and the fix, and exit code 1.
@@ -312,6 +312,13 @@ token-exchange grant and a policy may exchange. The token:
   subject or actor);
 - carries no `auth_time`, so a downstream step-up check never treats it as a recent sign-in.
 
+A token with `audience=oathweave` is for administering this server: it reaches the routes that
+ask for a permission (users, roles, groups, service accounts, system logins, clients, sessions,
+audit, password policy, the revocation feed), `GET /auth/me`, UserInfo and `POST /auth/logout`.
+It is refused (`401 INVALID_AUDIENCE`) on the routes that act as the signed-in person without
+asking for a permission (password, factors, passkeys, devices, own sessions,
+`/oauth/authorize`). Of identity enrollment it may read the inventory, nothing else.
+
 Subject token types:
 
 | `subject_token_type` | Accepted when |
@@ -344,6 +351,22 @@ subject token type and `act`) or, for an authenticated client, `oauth.token_exch
 same engine and a built-in policy for the server-owned `oathweave-enrollment` actor (see
 [`docs/IDENTITY_ENROLLMENT.md`](../../docs/IDENTITY_ENROLLMENT.md)); no configured policy may use
 that name.
+
+One exchange policy is built in. The model gateway's `hive-router` client may exchange the token
+of a person who signed in to its console (the access or the refresh token, issued to
+`hive-router`) for a five-minute token with `audience=oathweave`, so identity administration
+through the gateway's console runs as that person and is recorded with the gateway as the actor:
+
+```json
+{"hive-router": {"subjectTokenTypes": ["access_token", "refresh_token"],
+  "audiences": {"oathweave": {"permissions": ["<the hive-router client policy's permissions>"], "lifetimeSeconds": 300}}}}
+```
+
+It needs no setting and no token-exchange entry in the seeded client's grant types; a
+`hive-router` entry in `IAM_TOKEN_EXCHANGE_POLICIES` replaces it, and a client turned off with
+`PATCH /clients/hive-router {"active": false}` exchanges nothing. A `SUPER_ADMIN` is delegated
+every permission the policy lists. The gateway's own client token never acts for a person: see
+[Router Integration](../../docs/APP_ARCHITECTURE_IAM.md#router-integration).
 
 Services that trust Oathweave tokens verify them locally with the Oathweave verifier in
 [`@hivemagnus/hive-common`](https://github.com/ChefTaco/HiveCommon).

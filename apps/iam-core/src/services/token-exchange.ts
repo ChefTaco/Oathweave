@@ -17,6 +17,11 @@
  *
  * `delegate()` is the engine. Identity enrollment (enrollment-delegation.ts) uses it with a
  * built-in policy for the server-owned `oathweave-enrollment` actor.
+ *
+ * One policy is built in: the model gateway's `hive-router` client may exchange the token of a
+ * person who signed in to its console for a token addressed to this API (`oathweave`), so that
+ * identity administration through the console runs as that person. See
+ * BUILTIN_TOKEN_EXCHANGE_POLICIES.
  */
 import { nanoid } from 'nanoid'
 import { SignJWT } from 'jose'
@@ -30,6 +35,8 @@ import { parsePermissionList, userTokenGrants } from './effective-grants.js'
 import { parseTokenExchangePolicies, type SubjectTokenTypeName, type TokenExchangePolicy } from './token-exchange-policy.js'
 import { findRefreshToken, scopeTokens, verifyAccessToken, type AccessTokenPayload } from './token-service.js'
 import { issuerForClient } from './browser-policies.js'
+import { builtinClientPolicies } from './client-policies.js'
+import { ROUTER_PROXY_CLIENT_ID } from './router-operator.js'
 
 export const TOKEN_EXCHANGE_GRANT = 'urn:ietf:params:oauth:grant-type:token-exchange'
 const TOKEN_TYPE = 'urn:ietf:params:oauth:token-type:'
@@ -51,7 +58,41 @@ const SUBJECT_TOKEN_TYPES: Readonly<Record<string, SubjectTokenTypeName>> = {
   [REFRESH_TOKEN_TYPE]: 'refresh_token',
 }
 
-export const tokenExchangePolicies = parseTokenExchangePolicies(process.env.IAM_TOKEN_EXCHANGE_POLICIES)
+/** This API as a token-exchange audience (the audience middleware/auth.ts accepts delegated tokens for). */
+export const IAM_API_AUDIENCE = 'oathweave'
+const SUPER_ADMIN_ROLE = 'SUPER_ADMIN'
+
+/**
+ * Policies that need no configuration, in the shape of IAM_TOKEN_EXCHANGE_POLICIES.
+ *
+ * `hive-router`: a person signed in to the gateway's console with the gateway's own client; the
+ * gateway trades that person's token (access or refresh, both issued to it) for a five-minute
+ * token for this API. It can carry the permissions the gateway's own client token can
+ * (client-policies.ts), cut to the ones the person holds, so the console reaches the same routes
+ * as before and each request is authorized as the person (privilege-guard.ts). It applies to the
+ * seeded client as it is: no `token-exchange` entry in the client's grant types is needed, and a
+ * client an administrator turned off exchanges nothing. An IAM_TOKEN_EXCHANGE_POLICIES entry for
+ * `hive-router` replaces it.
+ */
+export const BUILTIN_TOKEN_EXCHANGE_POLICIES: Readonly<Record<string, TokenExchangePolicy>> = Object.freeze({
+  [ROUTER_PROXY_CLIENT_ID]: {
+    subjectAudiences: [],
+    subjectTokenTypes: ['access_token', 'refresh_token'],
+    audiences: {
+      [IAM_API_AUDIENCE]: { permissions: [...builtinClientPolicies[ROUTER_PROXY_CLIENT_ID]!.permissions], lifetimeSeconds: 300, actors: [] },
+    },
+  },
+})
+
+export const tokenExchangePolicies: Readonly<Record<string, TokenExchangePolicy>> = Object.freeze({
+  ...BUILTIN_TOKEN_EXCHANGE_POLICIES,
+  ...parseTokenExchangePolicies(process.env.IAM_TOKEN_EXCHANGE_POLICIES),
+})
+
+/** True while `clientId` runs on its built-in policy (none configured in its place). */
+function usesBuiltinPolicy(clientId: string): boolean {
+  return Object.hasOwn(BUILTIN_TOKEN_EXCHANGE_POLICIES, clientId) && tokenExchangePolicies[clientId] === BUILTIN_TOKEN_EXCHANGE_POLICIES[clientId]
+}
 
 export function tokenExchangeEnabled(): boolean {
   return Object.keys(tokenExchangePolicies).length > 0
@@ -112,8 +153,8 @@ export interface DelegationTarget {
   readonly offered: readonly string[]
   /** The policy ceiling: may this permission be delegated to the audience at all? */
   allows(permission: string): boolean
-  /** Does the person's current grant cover this permission? */
-  covered(permission: string, held: ReadonlySet<string>): boolean
+  /** Does the person's current grant (permissions, and role names) cover this permission? */
+  covered(permission: string, held: ReadonlySet<string>, roles: ReadonlySet<string>): boolean
 }
 
 export interface DelegationRequest {
@@ -153,10 +194,11 @@ export interface Delegation {
  */
 export async function delegate(request: DelegationRequest): Promise<Delegation> {
   const { subject, target } = request
-  const { permissions: heldList } = await userTokenGrants(subject.sub)
+  const { permissions: heldList, roles: roleList } = await userTokenGrants(subject.sub)
   const held = new Set(heldList)
+  const roles = new Set(roleList)
   const wanted = [...new Set(request.requested ?? target.offered)]
-  const granted = wanted.filter((permission) => target.allows(permission) && target.covered(permission, held))
+  const granted = wanted.filter((permission) => target.allows(permission) && target.covered(permission, held, roles))
   if (granted.length === 0 || (request.mode === 'exact' && granted.length !== wanted.length)) throw request.insufficient()
 
   const now = Math.floor(Date.now() / 1000)
@@ -215,6 +257,16 @@ function configuredTarget(audience: string, entry: TokenExchangePolicy['audience
     allows: (permission) => entry.permissions.includes(permission),
     covered: (permission, held) => held.has(permission) || held.has('*'),
   }
+}
+
+/**
+ * The built-in gateway target: this API. A SUPER_ADMIN is covered for everything the policy
+ * lists, because the privilege guard already lets a SUPER_ADMIN grant themselves any permission;
+ * the seeded SUPER_ADMIN role does not list them all (group and password-policy management).
+ */
+function builtinTarget(audience: string, entry: TokenExchangePolicy['audiences'][string]): DelegationTarget {
+  const configured = configuredTarget(audience, entry)
+  return { ...configured, covered: (permission, held, roles) => roles.has(SUPER_ADMIN_ROLE) || configured.covered(permission, held, roles) }
 }
 
 // ── RFC 8693 at the token endpoint ──
@@ -316,7 +368,9 @@ async function resolveActor(
 async function exchange(client: Caller, request: TokenExchangeRequest, ipAddress: string): Promise<TokenExchangeResult> {
   const record = await prisma.client.findUnique({ where: { id: client.clientId }, select: { grantTypes: true } })
   const policy = Object.hasOwn(tokenExchangePolicies, client.clientId) ? tokenExchangePolicies[client.clientId] : undefined
-  if (!record || !parsePermissionList(record.grantTypes).includes(TOKEN_EXCHANGE_GRANT) || !policy)
+  // A built-in policy belongs to a seeded client, whose stored grant types predate it.
+  const builtin = usesBuiltinPolicy(client.clientId)
+  if (!record || !policy || !(builtin || parsePermissionList(record.grantTypes).includes(TOKEN_EXCHANGE_GRANT)))
     throw new ApiError(400, 'UNAUTHORIZED_CLIENT', 'Client is not authorized for token exchange')
 
   if (!request.subjectToken) throw invalid('subject_token is required')
@@ -352,7 +406,7 @@ async function exchange(client: Caller, request: TokenExchangeRequest, ipAddress
       notAfter: Number.isFinite(notAfter) ? notAfter : undefined,
       notAfterSource: actorEnd < subjectEnd ? 'actor_token' : 'subject_token',
     },
-    target: configuredTarget(audience, entry),
+    target: builtin ? builtinTarget(audience, entry) : configuredTarget(audience, entry),
     requested: request.scope === undefined ? undefined : scopeTokens(request.scope),
     mode: 'narrow',
     insufficient: () => new ApiError(400, 'INVALID_SCOPE', 'None of the requested permissions can be delegated'),
