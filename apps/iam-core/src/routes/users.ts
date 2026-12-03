@@ -19,6 +19,27 @@ import { assertMayAssignRoles, assertMayManageUser, resolveActor } from '../serv
 
 export const usersRouter = new Hono()
 
+// The only user columns a reply may carry. Credential material (passwordHash, mfaSecret,
+// mfaBackupCodes) and sign-in network data (allowedIps, lastLoginIp) never leave the service:
+// a holder of iam:users:read must not be able to derive another account's second factor.
+// A new column stays private until it is added here.
+const USER_REPLY_FIELDS = {
+  id: true,
+  email: true,
+  username: true,
+  displayName: true,
+  active: true,
+  mfaEnabled: true,
+  mfaVerifiedAt: true,
+  passwordChangedAt: true,
+  passwordPolicyId: true,
+  failedAttempts: true,
+  lockedUntil: true,
+  lastLoginAt: true,
+  createdAt: true,
+  updatedAt: true,
+} as const
+
 usersRouter.use('*', authMiddleware)
 
 // GET /users
@@ -100,7 +121,7 @@ usersRouter.post('/', requirePermission('iam:users:write'), async (c) => {
       active: body.active,
       ...(body.roleIds.length > 0 ? { roles: { create: body.roleIds.map((roleId) => ({ roleId, grantedBy: principal.sub })) } } : {}),
     },
-    include: { roles: { include: { role: { select: { name: true } } } } },
+    select: { ...USER_REPLY_FIELDS, roles: { include: { role: { select: { name: true } } } } },
   })
 
   await logAuditEvent({
@@ -116,14 +137,15 @@ usersRouter.post('/', requirePermission('iam:users:write'), async (c) => {
     source: 'iam-api',
   })
 
-  return c.json({ user: { ...user, passwordHash: undefined } }, 201)
+  return c.json({ user }, 201)
 })
 
 // GET /users/:id
 usersRouter.get('/:id', requirePermission('iam:users:read'), async (c) => {
   const user = await prisma.user.findUnique({
     where: { id: c.req.param('id') },
-    include: {
+    select: {
+      ...USER_REPLY_FIELDS,
       roles: { include: { role: true } },
       systemUser: true,
       sessions: {
@@ -134,7 +156,7 @@ usersRouter.get('/:id', requirePermission('iam:users:read'), async (c) => {
     },
   })
   if (!user) throw new ApiError(404, 'NOT_FOUND', 'User not found')
-  return c.json({ user: { ...user, passwordHash: undefined } })
+  return c.json({ user })
 })
 
 // PATCH /users/:id
@@ -155,7 +177,7 @@ usersRouter.patch('/:id', requirePermission('iam:users:write'), async (c) => {
     data['passwordChangedAt'] = new Date()
   }
 
-  const user = await prisma.user.update({ where: { id: userId }, data })
+  const user = await prisma.user.update({ where: { id: userId }, data, select: USER_REPLY_FIELDS })
   if (body.password !== undefined) {
     // Sessions and their refresh tokens: a reset must end every existing sign-in.
     await revokeAllUserSessions(userId, principal.sub, { reason: 'password_change' })
@@ -178,7 +200,7 @@ usersRouter.patch('/:id', requirePermission('iam:users:write'), async (c) => {
     source: 'iam-api',
   })
 
-  return c.json({ user: { ...user, passwordHash: undefined } })
+  return c.json({ user })
 })
 
 // DELETE /users/:id — hard delete
