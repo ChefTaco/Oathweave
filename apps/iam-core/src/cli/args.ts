@@ -32,6 +32,17 @@ Commands:
                 --account ID --username NAME --installation NAME --token-sha256 HEX
                 [--ttl-seconds N], default one day. Accepts only the token's digest.
                 The reset then goes through POST /auth/reset-password.
+  keys          The key store: named Ed25519 signing keys with versions. Prints one JSON
+                line; never a private key.
+                keys list [--name NAME]
+                keys create --name NAME [--description TEXT]
+                keys rotate --name NAME      adds a version; older public keys stay listed
+                keys disable --name NAME     permanent; erases the key's private keys
+                keys sign --name NAME --context CONTEXT --digest-sha256 HEX
+                          [--create-if-missing] [--rotate-if-sealed]
+                create, rotate and sign need the key-encryption key: the owner-only file
+                IAM_KEY_STORE_KEK_FILE names (64 hexadecimal characters), or --kek-stdin
+                to read it from standard input for this one call.
 
 Options:
   --env-file <path>  Load variables from a dotenv file before reading the

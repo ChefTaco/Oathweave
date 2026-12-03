@@ -2,13 +2,27 @@
 
 ## [Unreleased]
 
-**Upgrade notes.** No database migration; rolling back to 2.9.3 is safe (same schema, and
-nothing this release stores stops 2.9.3 from starting). One exception concerns only
-installations that ran a build of this release from before it was published: such a build
-stored the token-exchange grant on a managed machine client that had an
-`IAM_TOKEN_EXCHANGE_POLICIES` entry, and 2.9.3 does not start on that record. Start this
-release once before rolling back: the start puts the record back and says so (`token exchange
-grant removed from the stored record`). What changes for operators:
+**Upgrade notes.** One database migration, applied on start under `HIVE_AUTO_MIGRATE=true` or by
+`migrate`; a Hive suite upgrade to this release needs `--allow-migrations`:
+
+- `20261203000000_key_store` adds the `signing_keys` and `signing_key_versions` tables of the
+  [key store](docs/KEY_STORE.md) and gives the built-in `SUPER_ADMIN`, `IAM_ADMIN` and `OPERATOR`
+  roles `iam:keys:read`. Oathweave 2.9.3 and older refuse to start on a database that has it
+  (unknown migration), so roll back only by restoring the pre-migration backup.
+
+Apart from that migration, nothing this release stores stops 2.9.3 from starting. One
+exception concerns only installations that ran a build of this release from before it was
+published: such a build stored the token-exchange grant on a managed machine client that had an
+`IAM_TOKEN_EXCHANGE_POLICIES` entry. Starting this release once puts the record back and says so
+(`token exchange grant removed from the stored record`).
+
+What changes for operators:
+
+- **Key store.** New and unused until a key is created. Signing needs a key-encryption key in an
+  owner-only file named by the new optional setting `IAM_KEY_STORE_KEK_FILE` (64 hexadecimal
+  characters, `openssl rand -hex 32`), or passed on standard input to one `keys` command. Keep
+  that file out of every backup that holds the database. Under the Hive suite the controller
+  creates and keeps it.
 
 - **Sign-in limits.** Failed sign-ins no longer lock an account (see Security). An account
   locked by failed sign-ins under an older release stays locked until that lock runs out (15
@@ -65,11 +79,27 @@ grant removed from the stored record`). What changes for operators:
   client in both settings today could not use the exchange and now can after the restart;
   nothing has to be done by hand, and nothing is added to the client's stored record.
 - **New optional settings:** `ARGON2_MAX_CONCURRENCY` (4), `ARGON2_MAX_QUEUE` (64),
-  `TRUST_X_REAL_IP` (`false`), `IAM_API_DOCS_UI` (unset), `IAM_LEGACY_ROUTER_OPERATOR_HEADER`
-  (`false`, deprecated). No existing setting is renamed.
+  `TRUST_X_REAL_IP` (`false`), `IAM_API_DOCS_UI` (unset), `IAM_KEY_STORE_KEK_FILE` (unset),
+  `IAM_LEGACY_ROUTER_OPERATOR_HEADER` (`false`, deprecated). No existing setting is renamed.
 
 ### Added
 
+- **Key store.** Oathweave now holds named Ed25519 signing keys with versions, so an installation
+  can sign things with a key it alone holds; the Hive suite controller signs backup exports with
+  one. `keys create`, `rotate`, `list`, `sign` and `disable` are commands on the server (one JSON
+  line each). A private key is generated in Oathweave, stored only sealed (AES-256-GCM) under a
+  key-encryption key that stays outside the database, and never returned; rotating or disabling
+  erases the private keys it retires, and every version's public key stays listed for
+  verification. `keys sign` signs a framed message that names the key, a context and a SHA-256
+  digest, which OpenSSL verifies without Oathweave running. `--rotate-if-sealed` rotates, visibly,
+  when the stored key was sealed under another key-encryption key, as after a restore onto a new
+  host. Each create, rotate, sign and disable records an audit event (`key.created`,
+  `key.rotated`, `key.signed`, `key.disabled`) or does not happen. See
+  [docs/KEY_STORE.md](docs/KEY_STORE.md).
+- **`GET /api/v1/keys` and `GET /api/v1/keys/{name}`** list keys with every version's public key
+  (JWK and PEM) and fingerprint, for callers with the new permission `iam:keys:read`. The API is
+  read-only: no route creates, rotates, disables or signs. The browser contracts gain
+  `IamSigningKey`, `IamSigningKeyVersion`, `IamSigningKeysResponse` and `IamSigningKeyResponse`.
 - **A managed machine client can use token exchange.** A client the installation manages
   through `IAM_MACHINE_CLIENT_SECRETS` could not exchange a person's token (RFC 8693): the
   exchange needs the token-exchange grant on the stored client, and a managed client with any

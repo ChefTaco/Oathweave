@@ -30,6 +30,11 @@ export const IamAuditStatsSchema = z.object({ totalEvents: z.number(), successCo
 export const IamAuditEventSchema = z.object({ id: string, timestamp: string, eventType: string, category: string, actorId: nullable.optional(), actorType: string,
   actorEmail: nullable.optional(), ipAddress: nullable.optional(), hostName: nullable.optional(), resourceType: nullable.optional(), resourceId: nullable.optional(),
   action: string, outcome: string, source: nullable.optional(), detail: z.record(string,z.unknown()).nullable().optional() })
+// The key store, read-only: every version's public key and fingerprint, never private material.
+export const IamSigningKeyVersionSchema = z.object({ version: z.number().int().min(1), fingerprint: string.regex(/^[a-f0-9]{64}$/),
+  publicKeyJwk: z.object({ kty: z.literal('OKP'), crv: z.literal('Ed25519'), x: string }), publicKeyPem: string, createdAt: string, retiredAt: nullable, signs: z.boolean() })
+export const IamSigningKeySchema = z.object({ name: string, algorithm: string, description: nullable, status: z.enum(['active','disabled']), createdAt: string,
+  disabledAt: nullable, currentVersion: z.number().int(), versions: z.array(IamSigningKeyVersionSchema) })
 export const IamHealthResponseSchema = z.object({ status: string }).passthrough()
 export const IamSuccessResponseSchema = z.object({ success: z.literal(true) })
 export const IamUsersResponseSchema = z.object({ users: z.array(IamUserSchema), total: z.number(), page: z.number(), limit: z.number() })
@@ -49,6 +54,8 @@ export const IamSystemUsersResponseSchema = z.object({ systemUsers: z.array(IamS
 export const IamSystemUserResponseSchema = z.object({ systemUser:IamSystemUserSchema })
 export const IamSessionsResponseSchema = z.object({ sessions:z.array(IamSessionSchema) })
 export const IamAuditResponseSchema = z.object({ events:z.array(IamAuditEventSchema),total:z.number(),page:z.number(),limit:z.number() })
+export const IamSigningKeysResponseSchema = z.object({ keys:z.array(IamSigningKeySchema) })
+export const IamSigningKeyResponseSchema = z.object({ key:IamSigningKeySchema })
 export const IamPasswordPolicyResponseSchema = z.object({ policy:IamPasswordPolicySchema })
 export const CreateIamUserRequestSchema = CreateUserSchema
 export const UpdateIamUserRequestSchema = UpdateUserSchema

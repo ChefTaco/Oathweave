@@ -19,7 +19,7 @@ Read AGENTS.local.md when present; never copy it into tracked content.
   import from a sibling repository. Keep existing compatibility paths until replacement
   workflow and recovery acceptance passes.
 - `scripts`: deploy, key generation, smoke tests, privacy and secret scans.
-- `docs`: architecture, browser auth/SSO, enrollment, `openapi.json` and the
+- `docs`: architecture, browser auth/SSO, enrollment, the key store, `openapi.json` and the
   `browser-contracts.ts` export.
 
 ## Checks

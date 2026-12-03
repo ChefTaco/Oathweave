@@ -327,6 +327,14 @@
         "impact": "fast",
         "readableBy": "^1.2.2",
         "note": "Add the session revocation event table behind the HiveEvent feed. Older binaries reject this migration history; retain verified recovery backups."
+      },
+      {
+        "component": "iam",
+        "id": "20261203000000_key_store",
+        "checksum": "84eee7b33e2bb80ef47d3dcf30f14e40609db263d0cbcaa05ae96cfd67708e5b",
+        "impact": "fast",
+        "readableBy": "^1.2.2",
+        "note": "Add the key store tables (signing keys and their versions) and give the built-in SUPER_ADMIN, IAM_ADMIN and OPERATOR roles iam:keys:read. Older binaries reject this migration history; retain verified recovery backups."
       }
     ],
     "wireCompatibility": {

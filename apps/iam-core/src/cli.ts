@@ -325,8 +325,45 @@ async function commandIssueResetToken(args: readonly string[]): Promise<number> 
   return 0
 }
 
+/** The key store (services/key-store.ts): one JSON line on standard output, nothing secret. */
+async function commandKeys(args: readonly string[]): Promise<number> {
+  const { parseKeys, runKeys, needsKeyEncryptionKey, readBounded } = await import('./cli/keys.js')
+  const options = parseKeys(args)
+  prepareConfig({ command: 'start', envFiles: options.envFiles, migrate: false, relaxAuthLimits: false }, false)
+  requireValidConfig()
+  const store = await import('./services/key-store.js')
+  // Read before anything else can fail, so the key-encryption key never waits in a pipe.
+  const supplied = options.kekStdin && needsKeyEncryptionKey(options.command) ? await readBounded(process.stdin) : undefined
+  const { prisma } = await import('./db/client.js')
+  // Connected before any change starts. `keys list` records nothing and needs no Redis.
+  const queue = options.command.action === 'list' ? undefined : (await import('./queue/audit-queue.js')).auditQueue
+  const result = await runKeys(options.command, {
+    database: prisma,
+    keyEncryptionKey: async () => {
+      if (supplied) return store.parseKeyEncryptionKey(supplied)
+      const file = process.env['IAM_KEY_STORE_KEK_FILE']
+      if (!file)
+        throw new store.KeyStoreError('KEK_MISSING', 'No key-encryption key is configured: set IAM_KEY_STORE_KEK_FILE to an owner-only file, or pass --kek-stdin')
+      return store.readKeyEncryptionKeyFile(file)
+    },
+    // Bounded: a Redis that does not answer fails the command instead of holding it (and the
+    // database transaction around the change) open.
+    audit: (event) => {
+      if (!queue) return Promise.reject(new Error('no audit queue'))
+      let timer: NodeJS.Timeout | undefined
+      const late = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('the audit queue did not answer within 3 seconds')), 3000)
+      })
+      return Promise.race([queue.add('audit', event as never), late]).finally(() => clearTimeout(timer))
+    },
+  })
+  console.log(JSON.stringify(result.output))
+  return result.code
+}
+
 async function run(argv: readonly string[]): Promise<number> {
   if (argv[0] === 'issue-reset-token') return commandIssueResetToken(argv.slice(1))
+  if (argv[0] === 'keys') return commandKeys(argv.slice(1))
   const extra = extraArguments(argv)
   if (extra) {
     loadEnvFiles(extra.envFiles)

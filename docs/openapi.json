@@ -3070,6 +3070,418 @@
         ],
         "type": "object"
       },
+      "IamSigningKey": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "algorithm": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "currentVersion": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "disabledAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "disabled"
+            ],
+            "type": "string"
+          },
+          "versions": {
+            "items": {
+              "properties": {
+                "createdAt": {
+                  "type": "string"
+                },
+                "fingerprint": {
+                  "pattern": "^[a-f0-9]{64}$",
+                  "type": "string"
+                },
+                "publicKeyJwk": {
+                  "properties": {
+                    "crv": {
+                      "const": "Ed25519",
+                      "type": "string"
+                    },
+                    "kty": {
+                      "const": "OKP",
+                      "type": "string"
+                    },
+                    "x": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kty",
+                    "crv",
+                    "x"
+                  ],
+                  "type": "object"
+                },
+                "publicKeyPem": {
+                  "type": "string"
+                },
+                "retiredAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "signs": {
+                  "type": "boolean"
+                },
+                "version": {
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "version",
+                "fingerprint",
+                "publicKeyJwk",
+                "publicKeyPem",
+                "createdAt",
+                "retiredAt",
+                "signs"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "algorithm",
+          "description",
+          "status",
+          "createdAt",
+          "disabledAt",
+          "currentVersion",
+          "versions"
+        ],
+        "type": "object"
+      },
+      "IamSigningKeyResponse": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "key": {
+            "properties": {
+              "algorithm": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "currentVersion": {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "disabledAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "active",
+                  "disabled"
+                ],
+                "type": "string"
+              },
+              "versions": {
+                "items": {
+                  "properties": {
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "fingerprint": {
+                      "pattern": "^[a-f0-9]{64}$",
+                      "type": "string"
+                    },
+                    "publicKeyJwk": {
+                      "properties": {
+                        "crv": {
+                          "const": "Ed25519",
+                          "type": "string"
+                        },
+                        "kty": {
+                          "const": "OKP",
+                          "type": "string"
+                        },
+                        "x": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kty",
+                        "crv",
+                        "x"
+                      ],
+                      "type": "object"
+                    },
+                    "publicKeyPem": {
+                      "type": "string"
+                    },
+                    "retiredAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "signs": {
+                      "type": "boolean"
+                    },
+                    "version": {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "fingerprint",
+                    "publicKeyJwk",
+                    "publicKeyPem",
+                    "createdAt",
+                    "retiredAt",
+                    "signs"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "name",
+              "algorithm",
+              "description",
+              "status",
+              "createdAt",
+              "disabledAt",
+              "currentVersion",
+              "versions"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "type": "object"
+      },
+      "IamSigningKeysResponse": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "keys": {
+            "items": {
+              "properties": {
+                "algorithm": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "currentVersion": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                "description": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "disabledAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "active",
+                    "disabled"
+                  ],
+                  "type": "string"
+                },
+                "versions": {
+                  "items": {
+                    "properties": {
+                      "createdAt": {
+                        "type": "string"
+                      },
+                      "fingerprint": {
+                        "pattern": "^[a-f0-9]{64}$",
+                        "type": "string"
+                      },
+                      "publicKeyJwk": {
+                        "properties": {
+                          "crv": {
+                            "const": "Ed25519",
+                            "type": "string"
+                          },
+                          "kty": {
+                            "const": "OKP",
+                            "type": "string"
+                          },
+                          "x": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kty",
+                          "crv",
+                          "x"
+                        ],
+                        "type": "object"
+                      },
+                      "publicKeyPem": {
+                        "type": "string"
+                      },
+                      "retiredAt": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "signs": {
+                        "type": "boolean"
+                      },
+                      "version": {
+                        "maximum": 9007199254740991,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "version",
+                      "fingerprint",
+                      "publicKeyJwk",
+                      "publicKeyPem",
+                      "createdAt",
+                      "retiredAt",
+                      "signs"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name",
+                "algorithm",
+                "description",
+                "status",
+                "createdAt",
+                "disabledAt",
+                "currentVersion",
+                "versions"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "keys"
+        ],
+        "type": "object"
+      },
+      "IamSigningKeyVersion": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "createdAt": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "pattern": "^[a-f0-9]{64}$",
+            "type": "string"
+          },
+          "publicKeyJwk": {
+            "properties": {
+              "crv": {
+                "const": "Ed25519",
+                "type": "string"
+              },
+              "kty": {
+                "const": "OKP",
+                "type": "string"
+              },
+              "x": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kty",
+              "crv",
+              "x"
+            ],
+            "type": "object"
+          },
+          "publicKeyPem": {
+            "type": "string"
+          },
+          "retiredAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "signs": {
+            "type": "boolean"
+          },
+          "version": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "fingerprint",
+          "publicKeyJwk",
+          "publicKeyPem",
+          "createdAt",
+          "retiredAt",
+          "signs"
+        ],
+        "type": "object"
+      },
       "IamSuccessResponse": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
@@ -7698,6 +8110,120 @@
         ]
       }
     },
+    "/api/v1/keys": {
+      "get": {
+        "description": "Read-only. Keys are created, rotated, disabled and used to sign with the keys commands of the CLI on the server; no API route does, and no response carries private material. A fingerprint is the SHA-256 of the public key's SubjectPublicKeyInfo (DER) in lowercase hexadecimal. A signature covers the bytes \"oathweave-key-store-signature/v1\\nkey:NAME\\ncontext:CONTEXT\\nsha256:DIGEST\\n\".",
+        "operationId": "listSigningKeys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IamSigningKeysResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Signing keys of the key store with every version's public key (JWK and PEM) and fingerprint; requires iam:keys:read",
+        "tags": [
+          "Keys"
+        ]
+      }
+    },
+    "/api/v1/keys/{name}": {
+      "get": {
+        "operationId": "getSigningKey",
+        "parameters": [
+          {
+            "description": "Exact key name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IamSigningKeyResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "One signing key with every version's public key and fingerprint; requires iam:keys:read",
+        "tags": [
+          "Keys"
+        ]
+      }
+    },
     "/api/v1/mfa/webauthn/authenticate": {
       "post": {
         "operationId": "authenticatePasskey",
@@ -11158,6 +11684,10 @@
     {
       "description": "Password policy configuration",
       "name": "Password Policy"
+    },
+    {
+      "description": "Key store: signing keys and their public keys, read-only",
+      "name": "Keys"
     }
   ]
 }

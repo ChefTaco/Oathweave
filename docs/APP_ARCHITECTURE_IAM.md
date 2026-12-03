@@ -10,6 +10,7 @@ Oathweave (formerly Hive IAM) is the identity service of the Hive:Magnus suite. 
 | IAM SDK | `packages/iam-sdk` | Node/Hono helpers for local JWT verification and RBAC middleware. |
 | Deploy script | `scripts/deploy-iam-core.sh` | Builds, packages, uploads, migrates, seeds when needed, and restarts `hive-iam.service`. |
 | Browser contracts | `docs/browser-contracts.ts` | Zod request validators exported by `npm run contracts:browser` for browser consumers such as HiveXUI; `npm run check:browser` rejects drift. |
+| Key store | `apps/iam-core/src/services/key-store.ts` | Named Ed25519 signing keys with versions, sealed under a key-encryption key kept outside the database; signing through the CLI, public keys through the API. See [KEY_STORE.md](KEY_STORE.md). |
 
 ## Runtime
 

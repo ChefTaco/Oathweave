@@ -162,6 +162,7 @@ export function buildOpenApiSpec() {
     { name: 'System Users', description: 'Linux system user mapping' },
     { name: 'Audit', description: 'Audit log querying, streaming, and export' },
     { name: 'Password Policy', description: 'Password policy configuration' },
+    { name: 'Keys', description: 'Key store: signing keys and their public keys, read-only' },
   ]
 
   const componentSchemas: Record<string, unknown> = {
@@ -372,6 +373,23 @@ export function buildOpenApiSpec() {
           ...success({ type: 'object', required: ['data', 'nextCursor'], properties: { data: { type: 'array', items: ref('RevocationHiveEvent') }, nextCursor: { type: ['string', 'null'] } } }),
           400: err400, 401: err401, 403: err403,
         },
+      },
+    },
+    '/api/v1/keys': {
+      get: {
+        tags: ['Keys'], operationId: 'listSigningKeys',
+        summary: 'Signing keys of the key store with every version\'s public key (JWK and PEM) and fingerprint; requires iam:keys:read',
+        description: 'Read-only. Keys are created, rotated, disabled and used to sign with the keys commands of the CLI on the server; no API route does, and no response carries private material. A fingerprint is the SHA-256 of the public key\'s SubjectPublicKeyInfo (DER) in lowercase hexadecimal. A signature covers the bytes "oathweave-key-store-signature/v1\\nkey:NAME\\ncontext:CONTEXT\\nsha256:DIGEST\\n".',
+        security: [{ BearerAuth: [] }],
+        responses: { ...success(ref('IamSigningKeysResponse')), 401: err401, 403: err403 },
+      },
+    },
+    '/api/v1/keys/{name}': {
+      get: {
+        tags: ['Keys'], operationId: 'getSigningKey',
+        summary: 'One signing key with every version\'s public key and fingerprint; requires iam:keys:read',
+        security: [{ BearerAuth: [] }], parameters: [pp('name', 'Exact key name')],
+        responses: { ...success(ref('IamSigningKeyResponse')), 401: err401, 403: err403, 404: err404 },
       },
     },
     '/api/v1/sessions/{id}': {
