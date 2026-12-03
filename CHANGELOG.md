@@ -54,6 +54,14 @@ keep more history in the database. Anonymous reads no longer add `api.request` a
   Creating, changing, re-keying or deleting a client that has the token-exchange grant, or that
   the policies name as an exchanging client or as an actor, now needs `SUPER_ADMIN`, like
   sign-in clients. Other callers get `403 PRIVILEGE_ESCALATION`.
+- **Turning sudo on for a system login needs `iam:system:sudo`.** `POST /system-users` and
+  `PATCH /system-users/:id` let anyone with `iam:users:write` set `sudoEnabled`, so the
+  permission that stands for sudo on hosts was never asked for. Turning it on now needs
+  `iam:system:sudo` (or `SUPER_ADMIN`); other callers get `403 PRIVILEGE_ESCALATION`. Logins
+  that already have sudo keep it, and turning it off needs nothing extra.
+- **A system login cannot be mapped to a reserved Linux account.** `POST /system-users` refuses
+  `root` and the accounts a distribution or its services own (`daemon`, `www-data`, `sshd`,
+  `systemd-*` and the like) with 400. Existing mappings are not changed.
 - **The per-address sign-in limit counts failures only.** The limiters on `POST /auth/login`,
   `POST /auth/mfa/challenge` and the two passkey sign-in routes counted every request, so
   somebody signing in correctly several times in a window was refused. A request is still
@@ -69,6 +77,11 @@ keep more history in the database. Anonymous reads no longer add `api.request` a
   checks (about 64 MiB each) now run at most `ARGON2_MAX_CONCURRENCY` at a time (default 4);
   up to `ARGON2_MAX_QUEUE` more (default 64) wait in order and further requests are answered
   `503 SERVER_BUSY` instead of queueing without limit. Both settings are new and optional.
+
+### Fixed
+
+- `PATCH /system-users/:id` with `authorizedHosts` answered 500: the list was not stored in the
+  form the column holds. It is saved now.
 
 ## [2.9.3] - 2026-12-03
 
