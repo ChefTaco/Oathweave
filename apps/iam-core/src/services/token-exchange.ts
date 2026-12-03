@@ -37,6 +37,7 @@ import { findRefreshToken, scopeTokens, verifyAccessToken, type AccessTokenPaylo
 import { issuerForClient } from './browser-policies.js'
 import { builtinClientPolicies } from './client-policies.js'
 import { ROUTER_PROXY_CLIENT_ID } from './router-operator.js'
+import { managedClientIds } from './machine-client-secrets.js'
 
 export { TOKEN_EXCHANGE_GRANT }
 const TOKEN_TYPE = 'urn:ietf:params:oauth:token-type:'
@@ -88,6 +89,13 @@ export const tokenExchangePolicies: Readonly<Record<string, TokenExchangePolicy>
   ...BUILTIN_TOKEN_EXCHANGE_POLICIES,
   ...parseTokenExchangePolicies(process.env.IAM_TOKEN_EXCHANGE_POLICIES),
 })
+
+/**
+ * The clients IAM_MACHINE_CLIENT_SECRETS names. The installation's configuration owns them, so a
+ * policy entry for one is all it needs to exchange: its stored record stays a
+ * client_credentials-only client (machine-client-secrets.ts), which older releases can start on.
+ */
+export const managedExchangeClients: ReadonlySet<string> = managedClientIds(process.env)
 
 /** True while `clientId` runs on its built-in policy (none configured in its place). */
 function usesBuiltinPolicy(clientId: string): boolean {
@@ -368,9 +376,12 @@ async function resolveActor(
 async function exchange(client: Caller, request: TokenExchangeRequest, ipAddress: string): Promise<TokenExchangeResult> {
   const record = await prisma.client.findUnique({ where: { id: client.clientId }, select: { grantTypes: true } })
   const policy = Object.hasOwn(tokenExchangePolicies, client.clientId) ? tokenExchangePolicies[client.clientId] : undefined
-  // A built-in policy belongs to a seeded client, whose stored grant types predate it.
+  // The policy entry is the whole authorization for a client the server itself seeds (a built-in
+  // policy, whose stored grant types predate it) or the installation's configuration manages.
+  // Any other client was registered by somebody and needs the grant on its own record too.
   const builtin = usesBuiltinPolicy(client.clientId)
-  if (!record || !policy || !(builtin || parsePermissionList(record.grantTypes).includes(TOKEN_EXCHANGE_GRANT)))
+  const configurationOwned = builtin || managedExchangeClients.has(client.clientId)
+  if (!record || !policy || !(configurationOwned || parsePermissionList(record.grantTypes).includes(TOKEN_EXCHANGE_GRANT)))
     throw new ApiError(400, 'UNAUTHORIZED_CLIENT', 'Client is not authorized for token exchange')
 
   if (!request.subjectToken) throw invalid('subject_token is required')
