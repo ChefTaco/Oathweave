@@ -9,6 +9,9 @@ stored password policy's `lockoutAttempts` and `lockoutDurationMin` keep their m
 client address, and `RATE_LIMIT_MAX_ATTEMPTS` now counts failed sign-ins only. A consumer of
 the `auth.lockout` event receives it when one address becomes refused for an account
 (`ipAddress` names it), not when the account is locked.
+Audit rows older than `AUDIT_MAX_AGE_DAYS` (default 365) are now deleted from the database as
+the audit files already are, a bounded number per hour; set a larger value before upgrading to
+keep more history in the database. Anonymous reads no longer add `api.request` audit rows.
 
 ### Security
 
@@ -24,6 +27,16 @@ the `auth.lockout` event receives it when one address becomes refused for an acc
   sign-ins no longer write `lockedUntil`; only `POST /users/:id/lock` does, and that lock
   still refuses every sign-in. `failedAttempts` on a user is now informational (failed
   attempts since the last sign-in).
+- **Anonymous requests can no longer fill the audit table.** Every `/api/v1` request wrote an
+  `api.request` row into the identity database, whoever sent it, and the table was never
+  pruned, so a request loop could fill the disk that also holds users and sessions. Reads by a
+  caller nobody identified no longer add a row; other anonymous requests add at most 20 rows a
+  minute per client address (an IPv6 /64) and 300 a minute in total. Requests of a signed-in
+  user or an authenticated client, and the events sign-in, token and recovery routes record
+  themselves, are recorded as before, and every request stays in the access log.
+- **The audit table has a retention.** Rows older than `AUDIT_MAX_AGE_DAYS` are deleted hourly
+  in batches (at most 100 000 rows per run), the same age at which the daily audit files are
+  removed. A value below 1 prunes nothing from the table.
 - **The per-address sign-in limit counts failures only.** The limiters on `POST /auth/login`,
   `POST /auth/mfa/challenge` and the two passkey sign-in routes counted every request, so
   somebody signing in correctly several times in a window was refused. A request is still
