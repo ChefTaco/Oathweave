@@ -139,6 +139,16 @@ describe('the gateway client token with an operator header it wrote itself', () 
     await expect(harness.login('root', 'root-fixture-password')).resolves.toMatchObject({ accessToken: expect.any(String) })
   })
 
+  it('can only be narrowed by a header that names an Oathweave user, as an older gateway sends it', async () => {
+    const vic = await harness.prisma.user.findUniqueOrThrow({ where: { username: 'vic' } })
+    // The client could grant IAM_ADMIN; a viewer at the console of an older gateway could not, and still cannot.
+    const narrowed = await harness.request('/api/v1/users', json(routerToken, newUser('by-viewer', [roles['IAM_ADMIN']!]), operatorHeader({ authMode: 'iam-oidc', iamSubject: vic.id })))
+    expect(await errorOf(narrowed)).toMatchObject({ error: 'PRIVILEGE_ESCALATION' })
+    expect(await harness.prisma.user.findUnique({ where: { username: 'by-viewer' } })).toBeNull()
+    const own = await harness.request('/api/v1/users', json(routerToken, newUser('by-client', [roles['IAM_ADMIN']!]), operatorHeader({ authMode: 'os' })))
+    expect(own.status).toBe(201)
+  })
+
   it('still does what the client itself is granted, and the audit trail names the client and its claim', async () => {
     auditEvents.length = 0
     const response = await harness.request('/api/v1/users', json(routerToken, newUser('by-console', [roles['VIEWER']!]), operatorHeader({ authMode: 'os' })))
@@ -171,6 +181,15 @@ describe('a console operator acting through token exchange', () => {
       expect([...(claims['permissions'] as string[])].sort()).toEqual([...ADMIN_PERMISSIONS].sort())
       expect((await harness.request('/api/v1/users', { headers: { authorization: `Bearer ${body.access_token}` } })).status).toBe(200)
     }
+  })
+
+  it('narrows to the scope the gateway asks for, never beyond the person or the policy', async () => {
+    const signedIn = await consoleSignIn('ada')
+    const narrowed = await exchangeFor(signedIn.refresh_token, REFRESH, { scope: 'iam:users:read iam:clients:write memory:read' })
+    expect(narrowed.status).toBe(200)
+    // iam:clients:write is in the policy but she does not hold it; memory:read is not in the policy.
+    expect(decodeJwt(((await narrowed.json()) as { access_token: string }).access_token)['permissions']).toEqual(['iam:users:read'])
+    expect(await errorOf(await exchangeFor(signedIn.refresh_token, REFRESH, { scope: 'memory:read' }))).toMatchObject({ error: 'invalid_scope' })
   })
 
   it('lets the person do what their own grants allow, and no more', async () => {

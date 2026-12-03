@@ -31,9 +31,10 @@ changes for operators:
   both together as the suite does. Nothing has to be configured: the token-exchange policy for
   the built-in `hive-router` client is built in.
   - *Emberpath in `iam-oidc` mode.* Emberpath releases after 2.13.2 exchange the operator's
-    token and work as before. An older Emberpath keeps running with the `hive-router` client's
-    own permissions until it is upgraded: its operators can no longer grant or change anything
-    that needs `SUPER_ADMIN` or a permission the client does not hold. A newer Emberpath in
+    token and work as before. An older Emberpath keeps running until it is upgraded, with the
+    permissions that both the `hive-router` client and the operator it names hold: nobody's
+    reach grows, and its operators can no longer grant or change anything that needs
+    `SUPER_ADMIN` or a permission the client does not hold. A newer Emberpath in
     front of an older Oathweave refuses identity administration (the exchange is refused)
     until Oathweave is upgraded.
   - *Emberpath in `os` mode.* Console operators act with the `hive-router` client's own
@@ -65,9 +66,11 @@ changes for operators:
   Oathweave user, the request was unrestricted, and if it did, the request acted as whichever
   user the header named. Whoever held that client secret could therefore create a
   `SUPER_ADMIN`, or act as one. The header now grants nothing. A request with the client's own
-  token has exactly the client policy's permissions and is never unrestricted, and the header
+  token has at most the client policy's permissions and is never unrestricted, and the header
   is recorded in the audit trail as the gateway's claim (`detail.operator`, with
-  `claimedBy: "hive-router"`); a write without it is still refused.
+  `claimedBy: "hive-router"`); a write without it is still refused. A header that names an
+  Oathweave user, as older gateways send for such operators, can only narrow the request to
+  what that user also holds; it never makes the request act as that user.
 - **Console operators who are Oathweave users act through token exchange.** The model gateway
   trades the token of the person signed in to its console for a five-minute token for this API
   (`audience=oathweave`, RFC 8693) and calls with that. The request is authorized as that

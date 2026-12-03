@@ -4,7 +4,7 @@ import { accountLockActive } from '../config/auth-limits.js'
 import { ApiError, type Principal } from '../types/index.js'
 import { clientCredentialsPermissionCeiling } from './token-service.js'
 import { parsePermissionList, userEffectiveGrants, type RoleGrant } from './effective-grants.js'
-import { isRouterDelegatedPrincipal, isRouterProxyPrincipal, legacyRouterOperatorHeader, MAX_OPERATOR_HEADER_BYTES, ROUTER_PROXY_CLIENT_ID } from './router-operator.js'
+import { isRouterDelegatedPrincipal, isRouterProxyPrincipal, legacyRouterOperatorHeader, MAX_OPERATOR_HEADER_BYTES, parseRouterOperatorClaim, ROUTER_PROXY_CLIENT_ID } from './router-operator.js'
 import { ENROLLMENT_ACTOR, parseTokenExchangePolicies } from './token-exchange-policy.js'
 
 export { isRouterProxyPrincipal, routerOperatorAttributed } from './router-operator.js'
@@ -35,8 +35,9 @@ export { parsePermissionList }
  *   calls with the result. The person is the subject, so the request is checked against the
  *   grants that person holds now, SUPER_ADMIN included; the Router is the actor on record.
  * - With its own client-credentials token (OS-mode operators, the Router's own reads) the request
- *   has exactly the client's permissions and is never unrestricted. `x-hive-operator` names the
- *   operator for the audit trail only (router-operator.ts).
+ *   has the client's permissions and is never unrestricted. `x-hive-operator` names the operator
+ *   for the audit trail (router-operator.ts); it can narrow the request, never widen it
+ *   (routerClientActor below).
  *
  * IAM_LEGACY_ROUTER_OPERATOR_HEADER=true restores, for one release, the earlier rule that the
  * header decides who acts: see legacyRouterActor below.
@@ -129,13 +130,32 @@ async function legacyRouterActor(c: Context, principal: Principal): Promise<Acto
   return personActor(operator.iamSubject, 'The IAM user behind this Router request')
 }
 
+/**
+ * The Router's own client token: the client's permissions, never unrestricted, and never a
+ * person (no `userId`, so the rule that people may manage their own account cannot be claimed).
+ *
+ * The header cannot add to that, but it may take away. A Router that predates operator token
+ * exchange names the IAM user at its console here (`authMode: "iam-oidc"`); the request is then
+ * limited to what both the client and that user hold, so running such a Router against this
+ * server widens nobody's reach. Whoever forges the header gains nothing by it: leaving the claim
+ * out yields the client's own permissions, which is the ceiling either way.
+ */
+async function routerClientActor(c: Context, principal: Principal): Promise<Actor> {
+  const own = new Set(principal.permissions)
+  const claim = parseRouterOperatorClaim(c.req.header('x-hive-operator'))
+  if (claim?.authMode !== 'iam-oidc') return { userId: undefined, unrestricted: false, permissions: own }
+  if (!claim.iamSubject) throw new ApiError(403, 'FORBIDDEN', 'The Router did not identify the IAM user behind this request')
+  const person = await personActor(claim.iamSubject, 'The IAM user behind this Router request')
+  return { userId: undefined, unrestricted: false, permissions: new Set([...own].filter((permission) => person.permissions.has(permission))) }
+}
+
 /** Who is really acting on this request, and with which permissions. */
 export async function resolveActor(c: Context): Promise<Actor> {
   const principal = c.get('principal') as Principal | undefined
   if (!principal) throw new ApiError(401, 'UNAUTHORIZED', 'Authentication required')
   // A person acting through the Router's console: the verified subject of the exchanged token.
   if (isRouterDelegatedPrincipal(principal)) return personActor(principal.sub, 'The person this token acts for')
-  if (isRouterProxyPrincipal(principal) && legacyRouterOperatorHeader()) return legacyRouterActor(c, principal)
+  if (isRouterProxyPrincipal(principal)) return legacyRouterOperatorHeader() ? legacyRouterActor(c, principal) : routerClientActor(c, principal)
   return {
     userId: principal.actorType === 'USER' ? principal.sub : undefined,
     unrestricted: principal.roles.includes(SUPER_ADMIN_ROLE),

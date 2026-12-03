@@ -110,18 +110,30 @@ describe('privilege guard: who is acting', () => {
   })
 
   it('gives the Router client token its own permissions, whatever its operator header says', async () => {
-    for (const headers of [
-      {},
-      operator({ authMode: 'os' }),
-      operator({}),
-      operator({ authMode: 'iam-oidc', iamSubject: 'user-super' }),
-      operator({ authMode: 'iam-oidc', iamSubject: 'user-iam-admin' }),
-    ]) {
+    for (const headers of [{}, operator({ authMode: 'os' }), operator({}), { 'x-hive-operator': 'not json' }]) {
       const actor = await guard.resolveActor(context(routerProxy, headers))
       expect(actor).toMatchObject({ userId: undefined, unrestricted: false })
       expect([...actor.permissions].sort()).toEqual(['iam:clients:write', 'iam:roles:write', 'iam:users:write'])
       await expectEscalation(guard.assertMayAssignRoles(actor, ['role-super'], 'assign these roles'))
       await expectEscalation(guard.assertMayManageUser(actor, 'user-super', 'change this user'))
+    }
+  })
+
+  it('lets a header that names an IAM user only take away from the Router client token', async () => {
+    // An older Router names its iam-oidc operator. Never unrestricted, never that person.
+    const forSuper = await guard.resolveActor(context(routerProxy, operator({ authMode: 'iam-oidc', iamSubject: 'user-super' })))
+    expect(forSuper).toMatchObject({ userId: undefined, unrestricted: false })
+    expect([...forSuper.permissions].sort()).toEqual(['iam:roles:write', 'iam:users:write'])
+    await expectEscalation(guard.assertMayAssignRoles(forSuper, ['role-super'], 'assign these roles'))
+    // Naming an account does not make the caller that account: it is not "managing itself".
+    await expectEscalation(guard.assertMayManageUser(forSuper, 'user-super', 'change this user'))
+    // A viewer at the console does not get the client's write permissions.
+    const forViewer = await guard.resolveActor(context(routerProxy, operator({ authMode: 'iam-oidc', iamSubject: 'user-viewer' })))
+    expect(forViewer).toMatchObject({ userId: undefined, unrestricted: false })
+    expect([...forViewer.permissions]).toEqual([])
+    await expectEscalation(guard.assertMayAssignRoles(forViewer, ['role-iam-admin'], 'assign these roles'))
+    for (const claim of [{ authMode: 'iam-oidc' }, { authMode: 'iam-oidc', iamSubject: 'user-inactive' }, { authMode: 'iam-oidc', iamSubject: 'nobody' }]) {
+      await expect(guard.resolveActor(context(routerProxy, operator(claim)))).rejects.toMatchObject({ status: 403 })
     }
   })
 
