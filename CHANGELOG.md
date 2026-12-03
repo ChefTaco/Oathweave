@@ -2,8 +2,13 @@
 
 ## [Unreleased]
 
-**Upgrade notes.** No database migration; rolling back to 2.9.3 is safe (same schema). What
-changes for operators:
+**Upgrade notes.** No database migration; rolling back to 2.9.3 is safe (same schema, and
+nothing this release stores stops 2.9.3 from starting). One exception concerns only
+installations that ran a build of this release from before it was published: such a build
+stored the token-exchange grant on a managed machine client that had an
+`IAM_TOKEN_EXCHANGE_POLICIES` entry, and 2.9.3 does not start on that record. Start this
+release once before rolling back: the start puts the record back and says so (`token exchange
+grant removed from the stored record`). What changes for operators:
 
 - **Sign-in limits.** Failed sign-ins no longer lock an account (see Security). An account
   locked by failed sign-ins under an older release stays locked until that lock runs out (15
@@ -56,11 +61,9 @@ changes for operators:
 - **Discovery.** `grant_types_supported` always lists the token-exchange grant.
 - **Managed machine clients and token exchange.** A client listed in
   `IAM_MACHINE_CLIENT_SECRETS` that has an entry under its ID in `IAM_TOKEN_EXCHANGE_POLICIES`
-  receives the token-exchange grant at start (see Added). An installation that names such a
+  may exchange tokens from the next start (see Added). An installation that names such a
   client in both settings today could not use the exchange and now can after the restart;
-  nothing has to be done by hand. A managed client whose record was given that grant by hand
-  stopped the start before; it now starts, and keeps the grant only while the policy entry
-  exists.
+  nothing has to be done by hand, and nothing is added to the client's stored record.
 - **New optional settings:** `ARGON2_MAX_CONCURRENCY` (4), `ARGON2_MAX_QUEUE` (64),
   `TRUST_X_REAL_IP` (`false`), `IAM_API_DOCS_UI` (unset), `IAM_LEGACY_ROUTER_OPERATOR_HEADER`
   (`false`, deprecated). No existing setting is renamed.
@@ -70,16 +73,19 @@ changes for operators:
 - **A managed machine client can use token exchange.** A client the installation manages
   through `IAM_MACHINE_CLIENT_SECRETS` could not exchange a person's token (RFC 8693): the
   exchange needs the token-exchange grant on the stored client, and a managed client with any
-  grant besides `client_credentials` stopped the start. The start-up step now owns that one
-  grant too. A managed client with an entry under its ID in `IAM_TOKEN_EXCHANGE_POLICIES` is
-  given the grant (the start log says `token exchange granted`), and one without an entry
-  has it taken away (`token exchange withdrawn`), so the stored record states what the client
-  can do and no grant outlives its policy. Everything else is as before: the policy is the
-  ceiling of what such a client may mint, a managed client still has no redirect URIs and no
-  other grant (a record with either stops the start), a managed client without a policy entry
+  grant besides `client_credentials` stops the start. The exchange now accepts a managed client
+  that has an entry under its ID in `IAM_TOKEN_EXCHANGE_POLICIES` without that grant, as it
+  does the built-in `hive-router` client: the two settings, both the operator's own, are the
+  authorization. Nothing is stored for it. The client's record stays a
+  `client_credentials`-only client (that is what `GET /clients` shows), so an older release
+  starts on the same database, and removing the policy entry or the client from
+  `IAM_MACHINE_CLIENT_SECRETS` stops the exchange at the next start with nothing left behind.
+  Everything else is as before: the policy is the ceiling of what such a client may mint, a
+  deactivated client exchanges nothing, a managed client has no redirect URIs and no other
+  grant (a record with either stops the start), a managed client without a policy entry
   exchanges nothing, and a client registered by hand exchanges only with the grant on its own
-  record. Changing such a client through the API needs `SUPER_ADMIN`, as for every
-  token-exchange client.
+  record. Changing such a client through the API needs `SUPER_ADMIN`, as for every client a
+  token-exchange policy names.
 
 ### Security
 

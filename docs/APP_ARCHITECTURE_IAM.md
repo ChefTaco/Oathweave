@@ -84,13 +84,14 @@ is never converted: startup stops with a configuration error instead. Product-to
 get short-lived resource tokens on demand, with no long-lived bearer token to renew.
 
 A listed client that also has an entry under its ID in `IAM_TOKEN_EXCHANGE_POLICIES` may exchange a person's
-token (RFC 8693), within that policy. The start that finds the entry adds the token-exchange grant to the
-client's stored grant types, and the start that finds it gone removes the grant again, so the record always
-says what the client can do and nobody edits it by hand. Nothing else about such a client changes: it has no
-redirect URIs and no other grant, and a registration that has either is still refused at startup. Like every
-client that can mint tokens for other people, it can be changed through the API only by a `SUPER_ADMIN`. A
-client that is not listed in `IAM_MACHINE_CLIENT_SECRETS` is not touched: it exchanges only when an
-administrator gave its record the grant.
+token (RFC 8693), within that policy. The two settings are the whole authorization: both are read at start,
+so the client exchanges from the start that finds the entry and stops at the start that finds either gone.
+Nothing about it is stored. The client's record stays a client-credentials-only client, which is what
+`GET /clients` shows for it and what every release that knows managed clients can start on. A client an
+administrator deactivated exchanges nothing, and like every client that can mint tokens for other people it
+can be changed through the API only by a `SUPER_ADMIN`. A client that is not listed in
+`IAM_MACHINE_CLIENT_SECRETS` was registered by somebody: it exchanges only when an administrator gave its
+record the token-exchange grant as well.
 
 ```json
 {"ardentstudio-magnus":{"subjectAudiences":["ardentstudio"],"audiences":{"magnus":{"permissions":["magnus:view","magnus:operate","magnus:admin"],"lifetimeSeconds":120}}}}

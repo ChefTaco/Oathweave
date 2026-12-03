@@ -1,8 +1,11 @@
 /**
  * Token exchange for a machine client the installation manages, against the real server and the
- * real start-up step. A client listed in IAM_MACHINE_CLIENT_SECRETS holds the token-exchange grant
- * exactly while IAM_TOKEN_EXCHANGE_POLICIES has an entry under its ID; nothing else may exchange
- * without the grant on its record.
+ * real start-up step. A client that IAM_MACHINE_CLIENT_SECRETS names may exchange while
+ * IAM_TOKEN_EXCHANGE_POLICIES has an entry under its ID. Nothing about that is stored: its record
+ * stays a client_credentials-only client, which an older release can start on. Any other client
+ * needs the grant on its own record.
+ *
+ * managed-client-exchange-removed.test.ts covers the start after the policy entry is removed.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -25,7 +28,9 @@ const POLICIES = {
 }
 const EXCHANGE_POLICIES = {
   'studio-bridge': { subjectAudiences: ['studio'], audiences: { fleet: { permissions: ['fleet:view', 'fleet:operate', 'fleet:admin'], lifetimeSeconds: 120 } } },
+  // Clients somebody registered by hand: a policy entry alone is not enough for them.
   'hand-registered': { subjectAudiences: ['studio'], audiences: { fleet: { permissions: ['fleet:view'], lifetimeSeconds: 120 } } },
+  'hand-granted': { subjectAudiences: ['studio'], audiences: { fleet: { permissions: ['fleet:view'], lifetimeSeconds: 120 } } },
 }
 const CONFIGURATION = {
   JWT_ISSUER: ISSUER,
@@ -71,17 +76,18 @@ beforeAll(async () => {
   // The start-up step, as `start` runs it before serving.
   const started = await reconcileConfiguredMachineClients(CONFIGURATION)
   expect(started).toEqual([
-    { id: 'studio-bridge', outcome: 'created', active: true, tokenExchange: 'granted' },
+    { id: 'studio-bridge', outcome: 'created', active: true },
     { id: 'plain-service', outcome: 'created', active: true },
   ])
   await harness.createClient({ id: 'hand-registered', secret: SECRET, grantTypes: ['client_credentials'] })
+  await harness.createClient({ id: 'hand-granted', secret: SECRET, grantTypes: ['client_credentials', EXCHANGE] })
   personId = (await harness.createUser({ username: 'kim', password: 'kim-fixture-password', roles: [{ name: 'fleet-operator', permissions: ['fleet:view', 'fleet:operate'] }] })).id
   subject = await studioToken('kim', personId)
 })
 
 describe('a managed machine client with a token-exchange policy', () => {
-  it('holds both grants on its record and nothing else', async () => {
-    expect(await grantsOf('studio-bridge')).toEqual(['client_credentials', EXCHANGE])
+  it('is stored as a client_credentials-only client', async () => {
+    expect(await grantsOf('studio-bridge')).toEqual(['client_credentials'])
     expect(await harness.prisma.client.findUniqueOrThrow({ where: { id: 'studio-bridge' } })).toMatchObject({ clientType: 'confidential', redirectUris: '[]', active: true })
   })
 
@@ -100,6 +106,8 @@ describe('a managed machine client with a token-exchange policy', () => {
     expect(await introspected.json()).toMatchObject({ active: true, aud: 'fleet', act: { sub: 'studio-bridge' } })
     expect(await errorOf(await exchange('studio-bridge', subject, { audience: 'elsewhere' }))).toMatchObject({ error: 'invalid_target' })
     expect(await errorOf(await exchange('studio-bridge', subject, { scope: 'fleet:admin' }))).toMatchObject({ error: 'invalid_scope' })
+    // Exchanging stores nothing.
+    expect(await grantsOf('studio-bridge')).toEqual(['client_credentials'])
   })
 
   it('still receives its own client_credentials tokens, with its machine policy and nothing from the exchange policy', async () => {
@@ -108,7 +116,7 @@ describe('a managed machine client with a token-exchange policy', () => {
     expect(decodeJwt(((await response.json()) as { access_token: string }).access_token)).toMatchObject({ sub: 'studio-bridge', aud: 'fleet', iss: BROWSER_ISSUER, permissions: ['fleet:bridge'] })
   })
 
-  it('is reserved for SUPER_ADMIN like every client that mints tokens for other people', async () => {
+  it('is reserved for SUPER_ADMIN like every client that mints tokens for other people, though its record lists no such grant', async () => {
     // Holds what the client's own tokens carry, so only the token-exchange rule can refuse.
     await harness.createUser({ username: 'ada', password: 'ada-fixture-password', roles: [{ name: 'client-admin', permissions: ['iam:clients:read', 'iam:clients:write', 'fleet:bridge'] }] })
     const admin = (await harness.login('ada', 'ada-fixture-password')).accessToken
@@ -128,6 +136,9 @@ describe('a managed machine client with a token-exchange policy', () => {
       expect(await errorOf(refused)).toMatchObject({ error: 'PRIVILEGE_ESCALATION' })
     }
     expect(await grantsOf('plain-service')).toEqual(['client_credentials'])
+    // What an administrator sees in the client list: the stored grants, client_credentials alone.
+    const listed = (await (await harness.request('/api/v1/clients', { headers: { authorization: `Bearer ${admin}` } })).json()) as { clients: { id: string; grantTypes: string[] }[] }
+    expect(listed.clients.find((client) => client.id === 'studio-bridge')?.grantTypes).toEqual(['client_credentials'])
   })
 })
 
@@ -139,11 +150,14 @@ describe('what stays refused', () => {
     expect(await errorOf(response)).toMatchObject({ error: 'unauthorized_client' })
   })
 
-  it('a client registered by hand needs the grant on its own record, policy entry or not', async () => {
+  it('a client registered by hand needs the grant on its own record: a policy entry alone is not enough', async () => {
     expect(await errorOf(await exchange('hand-registered', subject))).toMatchObject({ error: 'unauthorized_client' })
+    // With the grant an administrator gave it, it exchanges as before.
+    expect((await exchange('hand-granted', subject)).status).toBe(200)
     // The start-up step manages only what IAM_MACHINE_CLIENT_SECRETS lists.
     await reconcileConfiguredMachineClients(CONFIGURATION)
     expect(await grantsOf('hand-registered')).toEqual(['client_credentials'])
+    expect(await grantsOf('hand-granted')).toEqual(['client_credentials', EXCHANGE])
     expect(await errorOf(await exchange('hand-registered', subject))).toMatchObject({ error: 'unauthorized_client' })
   })
 
@@ -158,7 +172,7 @@ describe('what stays refused', () => {
     await harness.prisma.client.update({ where: { id: 'studio-bridge' }, data: { active: false } })
     try {
       expect((await exchange('studio-bridge', subject)).status).toBeGreaterThanOrEqual(400)
-      // A deactivation survives the start-up step, and so does the configured grant.
+      // A deactivation survives the start-up step.
       expect(await reconcileConfiguredMachineClients(CONFIGURATION)).toContainEqual({ id: 'studio-bridge', outcome: 'unchanged', active: false })
       expect((await exchange('studio-bridge', subject)).status).toBeGreaterThanOrEqual(400)
     } finally {
@@ -168,34 +182,37 @@ describe('what stays refused', () => {
   })
 })
 
-describe('when the configuration changes', () => {
-  it('a start with the pair in place does not fail and changes nothing', async () => {
+describe('the start-up step and the stored records', () => {
+  const managedGrants = async () => Object.fromEntries(await Promise.all(['studio-bridge', 'plain-service'].map(async (id) => [id, await grantsOf(id)] as const)))
+
+  it('changes nothing on a start with the same configuration', async () => {
     expect(await reconcileConfiguredMachineClients(CONFIGURATION)).toEqual([
       { id: 'studio-bridge', outcome: 'unchanged', active: true },
       { id: 'plain-service', outcome: 'unchanged', active: true },
     ])
   })
 
-  it('a start after the policy entry is removed takes the grant away, and the client exchanges nothing', async () => {
-    const withoutPolicy = { ...CONFIGURATION, IAM_TOKEN_EXCHANGE_POLICIES: JSON.stringify({ 'hand-registered': EXCHANGE_POLICIES['hand-registered'] }) }
-    expect(await reconcileConfiguredMachineClients(withoutPolicy)).toContainEqual({ id: 'studio-bridge', outcome: 'unchanged', active: true, tokenExchange: 'withdrawn' })
-    expect(await grantsOf('studio-bridge')).toEqual(['client_credentials'])
-    // This server still has the policy it started with; the record alone now refuses the exchange.
-    expect(await errorOf(await exchange('studio-bridge', subject))).toMatchObject({ error: 'unauthorized_client' })
-    // And with no policies at all.
-    const { IAM_TOKEN_EXCHANGE_POLICIES: _removed, ...none } = CONFIGURATION
-    expect(await reconcileConfiguredMachineClients(none)).toContainEqual({ id: 'studio-bridge', outcome: 'unchanged', active: true })
-  })
-
-  it('a start after the policy entry comes back gives the grant again', async () => {
-    expect(await reconcileConfiguredMachineClients(CONFIGURATION)).toContainEqual({ id: 'studio-bridge', outcome: 'unchanged', active: true, tokenExchange: 'granted' })
+  it('reads a record that holds the token-exchange grant, puts it back to client_credentials alone, and the client still exchanges', async () => {
+    // What an earlier, unreleased build stored for such a client.
+    await harness.prisma.client.update({ where: { id: 'studio-bridge' }, data: { grantTypes: JSON.stringify(['client_credentials', EXCHANGE]) } })
+    await harness.prisma.client.update({ where: { id: 'plain-service' }, data: { grantTypes: JSON.stringify([EXCHANGE, 'client_credentials']) } })
+    expect(await reconcileConfiguredMachineClients(CONFIGURATION)).toEqual([
+      { id: 'studio-bridge', outcome: 'unchanged', active: true, exchangeGrantRemoved: true },
+      { id: 'plain-service', outcome: 'unchanged', active: true, exchangeGrantRemoved: true },
+    ])
     expect((await exchange('studio-bridge', subject)).status).toBe(200)
+    expect(await errorOf(await exchange('plain-service', subject))).toMatchObject({ error: 'unauthorized_client' })
   })
 
-  it('a managed client that was given any other grant or a redirect URI stops the start, as before', async () => {
+  it('leaves no managed record with any grant but client_credentials, so an older release can start on the database', async () => {
+    expect(await managedGrants()).toEqual({ 'studio-bridge': ['client_credentials'], 'plain-service': ['client_credentials'] })
+  })
+
+  it('still stops on a managed client that was given any other grant or a redirect URI', async () => {
     for (const data of [
       { grantTypes: JSON.stringify(['client_credentials', EXCHANGE, 'refresh_token']) },
       { grantTypes: JSON.stringify(['client_credentials', 'authorization_code']) },
+      { grantTypes: JSON.stringify([EXCHANGE]) },
       { redirectUris: JSON.stringify(['https://client.example.com/callback']) },
     ]) {
       const before = await harness.prisma.client.findUniqueOrThrow({ where: { id: 'studio-bridge' }, select: { grantTypes: true, redirectUris: true } })
@@ -206,5 +223,6 @@ describe('when the configuration changes', () => {
         await harness.prisma.client.update({ where: { id: 'studio-bridge' }, data: before })
       }
     }
+    expect(await managedGrants()).toEqual({ 'studio-bridge': ['client_credentials'], 'plain-service': ['client_credentials'] })
   })
 })

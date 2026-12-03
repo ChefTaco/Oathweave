@@ -1,7 +1,6 @@
 import argon2 from 'argon2'
 import { prisma } from '../db/client.js'
 import { parseClientPolicies } from './client-policy-schema.js'
-import { parseTokenExchangePolicies } from './token-exchange-policy.js'
 import {
   MANAGED_CLIENT_DESCRIPTION,
   parseMachineClientSecrets,
@@ -17,6 +16,9 @@ const ARGON2_OPTIONS: argon2.Options = {
   timeCost: 3,
   parallelism: 4,
 }
+
+/** What a managed client's record holds, whatever else the configuration lets the client do. */
+const MANAGED_GRANT_TYPES = '["client_credentials"]'
 
 export const prismaManagedClientStore: ManagedClientStore = {
   findById: (id) =>
@@ -34,7 +36,7 @@ export const prismaManagedClientStore: ManagedClientStore = {
     }),
   findByName: (name) =>
     prisma.client.findUnique({ where: { name }, select: { id: true } }),
-  create: async ({ id, secretHash, grantTypes }) => {
+  create: async ({ id, secretHash }) => {
     await prisma.client.create({
       data: {
         id,
@@ -45,15 +47,15 @@ export const prismaManagedClientStore: ManagedClientStore = {
         clientType: 'confidential',
         firstParty: true,
         redirectUris: '[]',
-        grantTypes: JSON.stringify(grantTypes),
+        grantTypes: MANAGED_GRANT_TYPES,
       },
     })
   },
   updateSecretHash: async (id, secretHash) => {
     await prisma.client.update({ where: { id }, data: { secretHash } })
   },
-  updateGrantTypes: async (id, grantTypes) => {
-    await prisma.client.update({ where: { id }, data: { grantTypes: JSON.stringify(grantTypes) } })
+  resetGrantTypes: async (id) => {
+    await prisma.client.update({ where: { id }, data: { grantTypes: MANAGED_GRANT_TYPES } })
   },
 }
 
@@ -63,8 +65,8 @@ export const argon2Hasher: SecretHasher = {
 }
 
 /**
- * Startup step: the configured machine clients exist with their configured secrets, and hold the
- * token-exchange grant exactly when IAM_TOKEN_EXCHANGE_POLICIES has an entry under their ID.
+ * Startup step: the configured machine clients exist with their configured secrets, as
+ * client_credentials-only clients.
  */
 export async function reconcileConfiguredMachineClients(
   source: Record<string, string | undefined> = process.env,
@@ -74,8 +76,5 @@ export async function reconcileConfiguredMachineClients(
     parseClientPolicies(source['IAM_MACHINE_CLIENT_POLICIES']),
   )
   if (Object.keys(secrets).length === 0) return []
-  // The exchanging clients only. A client a policy lists under `actors` presents its
-  // client_credentials token and needs no grant of its own.
-  const exchangeClients = new Set(Object.keys(parseTokenExchangePolicies(source['IAM_TOKEN_EXCHANGE_POLICIES'])))
-  return reconcileMachineClients(secrets, prismaManagedClientStore, argon2Hasher, exchangeClients)
+  return reconcileMachineClients(secrets, prismaManagedClientStore, argon2Hasher)
 }

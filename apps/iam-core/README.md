@@ -303,8 +303,9 @@ Token exchange (RFC 8693) lets a suite service that holds a person's token trade
 addressed to one downstream service, narrowed to the permissions `IAM_TOKEN_EXCHANGE_POLICIES`
 lists for that audience which the person still holds. Only confidential clients with the
 token-exchange grant and a policy may exchange. A client the installation manages
-(`IAM_MACHINE_CLIENT_SECRETS`) needs only the policy entry: the start that finds the entry gives
-the client the grant, and the start that finds it gone takes the grant away. A client registered
+(`IAM_MACHINE_CLIENT_SECRETS`) needs only the policy entry: the two settings together are its
+authorization, nothing is added to its stored record (the client list shows `client_credentials`
+alone for it), and removing the entry stops the exchange at the next start. A client registered
 by hand needs the grant on its own record as well. The token:
 
 - names the person (`sub`), the client it was issued to (`clientId`) and who acts for the person
