@@ -29,18 +29,21 @@ const RELYING_PARTY_PATHS: ReadonlySet<string> = new Set([USERINFO_PATH, '/api/v
  * and ending its session. A delegation is for the permissions it lists. It is not the person:
  * the routes that act as whoever is signed in without asking for a permission (password,
  * factors, passkeys, devices, the person's own sessions, authorizing another client) stay closed
- * to it, so the party a token was delegated to cannot use it to take over the account. Identity
- * enrollment stays closed too: it mints further delegations for the person, and delegations do
- * not chain.
+ * to it, so the party a token was delegated to cannot use it to take over the account. Of
+ * identity enrollment it may read the inventory only: enrolling mints further delegations for
+ * the person, and delegations do not chain; receipts hold the person's new credentials.
  */
 const DELEGATED_PATHS: ReadonlySet<string> = new Set([USERINFO_PATH, '/api/v1/auth/me', '/api/v1/auth/logout'])
+const DELEGATED_READ_PATHS: ReadonlySet<string> = new Set(['/api/v1/enrollments', '/api/v1/enrollments/installations'])
 const DELEGATED_PREFIXES: readonly string[] = [
   'users', 'roles', 'groups', 'service-accounts', 'system-users', 'clients', 'sessions',
   'audit', 'password-policy', 'hive',
 ].map((name) => `/api/v1/${name}`)
 
-function delegatedTokenMayCall(path: string): boolean {
-  return DELEGATED_PATHS.has(path) || DELEGATED_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))
+function delegatedTokenMayCall(path: string, method: string): boolean {
+  if (DELEGATED_PATHS.has(path)) return true
+  if (READ_METHODS.has(method) && DELEGATED_READ_PATHS.has(path.replace(/\/$/, ''))) return true
+  return DELEGATED_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))
 }
 
 /**
@@ -50,11 +53,11 @@ function delegatedTokenMayCall(path: string): boolean {
  * audience its policy names): it reaches only UserInfo (and, for a relying party, sign-out), so a
  * relying party that holds an administrator's token cannot use it as one here.
  */
-function mayUseThisApi(payload: AccessTokenPayload, path: string): boolean {
+function mayUseThisApi(payload: AccessTokenPayload, path: string, method: string): boolean {
   if (payload.clientId === 'oathweave-enrollment') return path === USERINFO_PATH
   // A delegated (token-exchange) token is for the downstream audience it names. When that is this
   // API, it reaches the administration routes only.
-  if (payload['act'] !== undefined) return payload.aud === 'oathweave' ? delegatedTokenMayCall(path) : path === USERINFO_PATH
+  if (payload['act'] !== undefined) return payload.aud === 'oathweave' ? delegatedTokenMayCall(path, method) : path === USERINFO_PATH
   if (!payload.clientId) return true
   const policy = Object.hasOwn(browserClientPolicies, payload.clientId) ? browserClientPolicies[payload.clientId] : undefined
   if (policy) return policy.audience === 'oathweave' || path === USERINFO_PATH
@@ -72,7 +75,7 @@ export const authMiddleware: MiddlewareHandler = async (c, next) => {
   const token = authorization.slice(7)
   try {
     const payload = await verifyAccessToken(token)
-    if (!mayUseThisApi(payload, c.req.path)) return c.json({ error: 'INVALID_AUDIENCE' }, 401)
+    if (!mayUseThisApi(payload, c.req.path, c.req.method)) return c.json({ error: 'INVALID_AUDIENCE' }, 401)
     c.set('principal', {
       sub: payload.sub ?? '',
       actorType: payload.actorType as Principal['actorType'],

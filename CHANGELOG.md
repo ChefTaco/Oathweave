@@ -50,8 +50,8 @@ changes for operators:
     release; with it the `hive-router` client secret is again worth a `SUPER_ADMIN`.
 - **Token exchange to this API.** A token-exchange token with `audience=oathweave` now reaches
   the administration routes only (see Security). A service of your own that used such a token
-  on `/auth/*` self-service routes, passkey, device or enrollment routes must use the person's
-  own token there.
+  on `/auth/*` self-service routes, on passkey or device routes, or to enroll identities must
+  use the person's own token there.
 - **Discovery.** `grant_types_supported` always lists the token-exchange grant.
 - **New optional settings:** `ARGON2_MAX_CONCURRENCY` (4), `ARGON2_MAX_QUEUE` (64),
   `TRUST_X_REAL_IP` (`false`), `IAM_API_DOCS_UI` (unset), `IAM_LEGACY_ROUTER_OPERATOR_HEADER`
@@ -86,8 +86,9 @@ changes for operators:
   only the routes that ask for a permission it must carry (users, roles, groups, service
   accounts, system logins, clients, sessions, audit, password policy, the revocation feed),
   plus `GET /auth/me`, UserInfo and `POST /auth/logout`; elsewhere it gets
-  `401 INVALID_AUDIENCE`. Identity enrollment is closed to it as well, because enrollment mints
-  further delegations and delegations do not chain. No suite product uses such a token today.
+  `401 INVALID_AUDIENCE`. Of identity enrollment it reads the inventory only (`GET /enrollments`
+  and `GET /enrollments/installations`): enrolling mints further delegations, which do not
+  chain, and receipts hold new credentials. No suite product uses such a token today.
 - **Audit events name who a request acts through.** Every audit event written for a request
   made with a delegated (token-exchange) token carries the client it was issued to and the
   actor chain (`detail.act`), including `api.request`.

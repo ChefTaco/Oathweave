@@ -317,7 +317,7 @@ ask for a permission (users, roles, groups, service accounts, system logins, cli
 audit, password policy, the revocation feed), `GET /auth/me`, UserInfo and `POST /auth/logout`.
 It is refused (`401 INVALID_AUDIENCE`) on the routes that act as the signed-in person without
 asking for a permission (password, factors, passkeys, devices, own sessions,
-`/oauth/authorize`) and on identity enrollment.
+`/oauth/authorize`). Of identity enrollment it may read the inventory, nothing else.
 
 Subject token types:
 

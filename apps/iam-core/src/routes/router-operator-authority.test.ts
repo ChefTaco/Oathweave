@@ -250,13 +250,16 @@ describe('a console operator acting through token exchange', () => {
       ['GET', '/api/v1/mfa/webauthn/options', undefined],
       ['GET', '/api/v1/mfa/webauthn/credentials', undefined],
       ['POST', '/api/v1/tokens/revoke-own', {}],
-      ['GET', '/api/v1/enrollments/installations', undefined],
+      ['POST', '/api/v1/enrollments', { agentId: 'fixture-agent' }],
+      ['GET', '/api/v1/enrollments/fixture-agent/receipt', undefined],
       ['POST', '/api/v1/oauth/authorize', { clientId: 'hive-router', redirectUri: REDIRECT, responseType: 'code', scope: 'openid', consent: 'approve' }],
     ] as const) {
       const response = await harness.request(path, { method, headers: { ...bearer, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) })
       expect([path, response.status]).toEqual([path, 401])
       expect(await errorOf(response)).toMatchObject({ error: 'INVALID_AUDIENCE' })
     }
+    // The enrollment inventory is a read behind a permission, like the other administration reads.
+    expect((await harness.request('/api/v1/enrollments/installations', { headers: bearer })).status).toBe(200)
     await expect(harness.login('root', 'root-fixture-password')).resolves.toMatchObject({ accessToken: expect.any(String) })
   })
 
