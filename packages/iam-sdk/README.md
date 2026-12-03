@@ -166,7 +166,7 @@ Extends `IamMiddlewareOptions` with:
 
 | Method | Signature | Description |
 | ------ | --------- | ----------- |
-| `verify(token)` | `(token: string) => Promise<Principal>` | Verifies a JWT string, returns the decoded `Principal`. Retries once with a fresh key on failure. |
+| `verify(token)` | `(token: string) => Promise<Principal>` | Verifies an RS256 access token, returns the decoded `Principal`. Retries once with a fresh key when the signature fails. Other tokens Oathweave signs (a sign-in challenge, an authorization ticket, the browser session cookie, an ID token) are refused: a token must state no `purpose` and carry `sub`, `actorType`, `roles` and `permissions`. |
 | `hasPermission(principal, ...perms)` | `(p: Principal, ...perms: string[]) => boolean` | Returns `true` if the principal has **all** listed permissions. |
 | `hasRole(principal, ...roles)` | `(p: Principal, ...roles: string[]) => boolean` | Returns `true` if the principal has **any** of the listed roles. |
 

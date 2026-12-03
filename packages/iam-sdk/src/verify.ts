@@ -32,6 +32,40 @@ function permissionMatches(granted: string, required: string): boolean {
  */
 export const DEFAULT_IAM_ISSUER = 'hive-iam'
 
+const ACTOR_TYPES: readonly string[] = ['USER', 'SERVICE_ACCOUNT', 'SYSTEM', 'AGENT']
+
+class NotAnAccessTokenError extends Error {}
+
+const isStringList = (value: unknown): value is string[] => Array.isArray(value) && value.every((entry) => typeof entry === 'string')
+
+/**
+ * The principal of a verified access token. Oathweave signs other JWTs with the same key: the
+ * sign-in challenge, the authorization ticket, the browser session cookie (each states a
+ * `purpose`) and ID tokens (which carry no actor). None of them is an access token, and none may
+ * authenticate a request, so a token is accepted only when it states no purpose and carries the
+ * claims every access token has.
+ */
+function accessTokenPrincipal(payload: Record<string, unknown>): Principal {
+  if (payload['purpose'] !== undefined) throw new NotAnAccessTokenError('not an access token')
+  const t = payload as unknown as IamToken
+  if (
+    typeof t.sub !== 'string' || !t.sub ||
+    typeof t.actorType !== 'string' || !ACTOR_TYPES.includes(t.actorType) ||
+    !isStringList(t.roles) || !isStringList(t.permissions)
+  )
+    throw new NotAnAccessTokenError('required access-token claims are missing')
+  return {
+    sub: t.sub,
+    actorType: t.actorType as Principal['actorType'],
+    email: t.email,
+    username: t.username,
+    roles: t.roles,
+    permissions: t.permissions,
+    sessionId: t.sessionId,
+    clientId: t.clientId,
+  }
+}
+
 export class IamVerifier {
   private readonly cache: PublicKeyCache
   private readonly issuer: string
@@ -45,38 +79,19 @@ export class IamVerifier {
 
   async verify(token: string): Promise<Principal> {
     const { key } = await this.cache.getKey()
-    const options = { issuer: this.issuer, ...(this.audience ? { audience: this.audience } : {}) }
+    const options = { issuer: this.issuer, algorithms: ['RS256'], ...(this.audience ? { audience: this.audience } : {}) }
 
     try {
       const { payload } = await jwtVerify(token, key, options)
-      const t = payload as unknown as IamToken
-
-      return {
-        sub: t.sub,
-        actorType: t.actorType as Principal['actorType'],
-        email: t.email,
-        username: t.username,
-        roles: t.roles ?? [],
-        permissions: t.permissions ?? [],
-        sessionId: t.sessionId,
-        clientId: t.clientId,
-      }
+      return accessTokenPrincipal(payload)
     } catch (err) {
+      // A token that verified but is not an access token stays refused: a fresh key changes nothing.
+      if (err instanceof NotAnAccessTokenError) throw new Error(`IAM token verification failed: ${err.message}`)
       // Retry once with a fresh public key in case it was rotated
       const { key: freshKey } = await this.cache.refresh()
       try {
         const { payload } = await jwtVerify(token, freshKey, options)
-        const t = payload as unknown as IamToken
-        return {
-          sub: t.sub,
-          actorType: t.actorType as Principal['actorType'],
-          email: t.email,
-          username: t.username,
-          roles: t.roles ?? [],
-          permissions: t.permissions ?? [],
-          sessionId: t.sessionId,
-          clientId: t.clientId,
-        }
+        return accessTokenPrincipal(payload)
       } catch (retryErr) {
         throw new Error(
           `IAM token verification failed: ${retryErr instanceof Error ? retryErr.message : String(retryErr)}`,

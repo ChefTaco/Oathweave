@@ -37,6 +37,13 @@ keep more history in the database. Anonymous reads no longer add `api.request` a
 - **The audit table has a retention.** Rows older than `AUDIT_MAX_AGE_DAYS` are deleted hourly
   in batches (at most 100 000 rows per run), the same age at which the daily audit files are
   removed. A value below 1 prunes nothing from the table.
+- **The workspace SDK verifier accepts access tokens only.** `IamVerifier.verify()`
+  (`packages/iam-sdk`, not published) accepted any JWT signed with the server's key, so a
+  sign-in challenge issued before the second factor, the browser session cookie, an
+  authorization ticket or an ID token passed as an access token. It now pins RS256, refuses a
+  token that states a `purpose`, and requires `sub`, a known `actorType` and the `roles` and
+  `permissions` arrays every access token carries (a token without them used to be read as
+  having none).
 - **The per-address sign-in limit counts failures only.** The limiters on `POST /auth/login`,
   `POST /auth/mfa/challenge` and the two passkey sign-in routes counted every request, so
   somebody signing in correctly several times in a window was refused. A request is still
