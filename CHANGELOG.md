@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+**Upgrade notes.** See the entries below for what changes for operators.
+
+### Security
+
+- **Rate limits group IPv6 clients by /64.** The request limiters and the failed
+  client-authentication counters keyed on the full address, so one IPv6 host (which usually
+  holds a whole /64) got a fresh budget for every address it used. Both now key IPv6 clients on
+  their /64 network; IPv4 clients are keyed as before. Existing Redis counters under the old
+  per-address keys simply run out.
+- **A ceiling on concurrent argon2 work.** Password, client-secret, API-key and recovery-code
+  checks (about 64 MiB each) now run at most `ARGON2_MAX_CONCURRENCY` at a time (default 4);
+  up to `ARGON2_MAX_QUEUE` more (default 64) wait in order and further requests are answered
+  `503 SERVER_BUSY` instead of queueing without limit. Both settings are new and optional.
+
 ## [2.9.3] - 2026-12-03
 
 **Upgrade notes.** No database migration and no settings change. Replace the image with

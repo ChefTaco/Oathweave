@@ -79,6 +79,11 @@ export const envSchema = z.object({
     .default('false')
     .transform((value) => value === 'true'),
 
+  // Ceiling on argon2 computations (passwords, client secrets, API keys, recovery codes) running
+  // at once, each about 64 MiB, and on how many more may wait before a request is refused (503).
+  ARGON2_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(4),
+  ARGON2_MAX_QUEUE: z.coerce.number().int().min(1).max(10_000).default(64),
+
   // Sign in with a discoverable passkey alone (user verification required). `false` keeps
   // passkeys a second factor after the password.
   IAM_PASSWORDLESS_PASSKEYS: z

@@ -1,5 +1,5 @@
 import type { MiddlewareHandler } from 'hono'
-import { createRedisSlidingWindowStore, type SlidingWindowRedis } from '@hivemagnus/hive-common/rate-limit'
+import { addressKey, createRedisSlidingWindowStore, type SlidingWindowRedis } from '@hivemagnus/hive-common/rate-limit'
 import { redisConnection } from '../queue/audit-queue.js'
 import { env } from '../config/env.js'
 import { authAttemptCeiling } from '../config/auth-limits.js'
@@ -14,7 +14,8 @@ import { getClientIp } from '../utils/ip.js'
  * error is thrown (a 500 from the error handler), never read as allowed.
  *
  * Keyed by client address (`getClientIp`: HiveCommon `resolveClientAddress()` over
- * `TRUSTED_PROXY_IPS`).
+ * `TRUSTED_PROXY_IPS`). An IPv6 client is keyed by its /64 network (HiveCommon `addressKey()`):
+ * one host usually holds the whole /64 and would otherwise get a fresh budget per address.
  *
  * `authAttempt` marks credential and second-factor checks, whose ceiling is
  * raised while RELAX_AUTH_LIMITS is on. Other limiters are never relaxed.
@@ -42,7 +43,7 @@ export function rateLimitMiddleware(
   })
 
   return async (c, next) => {
-    const result = await store.consume(`${env.REDIS_PREFIX}:${prefix}:${getClientIp(c)}`)
+    const result = await store.consume(`${env.REDIS_PREFIX}:${prefix}:${addressKey(getClientIp(c))}`)
     if (!result.allowed) {
       c.header('Retry-After', String(Math.ceil(result.retryAfterMs / 1000)))
       return c.json(

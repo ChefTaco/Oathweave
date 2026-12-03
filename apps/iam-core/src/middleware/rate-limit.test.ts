@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
     REDIS_PREFIX: 'fixture',
   },
   count: 0,
+  address: '203.0.113.7',
   fail: false,
   keys: [] as string[],
 }))
@@ -27,7 +28,7 @@ vi.mock('../queue/audit-queue.js', () => ({
     }),
   },
 }))
-vi.mock('../utils/ip.js', () => ({ getClientIp: () => '203.0.113.7' }))
+vi.mock('../utils/ip.js', () => ({ getClientIp: () => state.address }))
 
 const { createRedisSlidingWindowStore } = await import('@hivemagnus/hive-common/rate-limit')
 const { rateLimitMiddleware } = await import('./rate-limit.js')
@@ -44,6 +45,7 @@ beforeEach(() => {
   state.count = 0
   state.fail = false
   state.keys = []
+  state.address = '203.0.113.7'
 })
 
 describe('rate limit ceilings', () => {
@@ -84,6 +86,19 @@ describe('rate limit keys and responses', () => {
     await attempt(limited({ keyPrefix: 'rl:login', authAttempt: true }))
     await attempt(limited({}))
     expect(state.keys).toEqual(['fixture:rl:login:203.0.113.7', 'fixture:rl:203.0.113.7'])
+  })
+
+  it('gives every address of one IPv6 /64 network the same key', async () => {
+    const app = limited({ keyPrefix: 'rl:login', authAttempt: true })
+    for (const address of ['2001:db8:1:2::1', '2001:db8:1:2:aaaa:bbbb:cccc:dddd', '2001:db8:1:3::1']) {
+      state.address = address
+      await attempt(app)
+    }
+    expect(state.keys).toEqual([
+      'fixture:rl:login:2001:db8:1:2::/64',
+      'fixture:rl:login:2001:db8:1:2::/64',
+      'fixture:rl:login:2001:db8:1:3::/64',
+    ])
   })
 
   it('keeps the RATE_LIMITED body and a whole-window Retry-After, not the Hive envelope', async () => {
