@@ -496,6 +496,25 @@ var IamAuditEventSchema = z12.object({
   source: nullable.optional(),
   detail: z12.record(string, z12.unknown()).nullable().optional()
 });
+var IamSigningKeyVersionSchema = z12.object({
+  version: z12.number().int().min(1),
+  fingerprint: string.regex(/^[a-f0-9]{64}$/),
+  publicKeyJwk: z12.object({ kty: z12.literal("OKP"), crv: z12.literal("Ed25519"), x: string }),
+  publicKeyPem: string,
+  createdAt: string,
+  retiredAt: nullable,
+  signs: z12.boolean()
+});
+var IamSigningKeySchema = z12.object({
+  name: string,
+  algorithm: string,
+  description: nullable,
+  status: z12.enum(["active", "disabled"]),
+  createdAt: string,
+  disabledAt: nullable,
+  currentVersion: z12.number().int(),
+  versions: z12.array(IamSigningKeyVersionSchema)
+});
 var IamHealthResponseSchema = z12.object({ status: string }).passthrough();
 var IamSuccessResponseSchema = z12.object({ success: z12.literal(true) });
 var IamUsersResponseSchema = z12.object({ users: z12.array(IamUserSchema), total: z12.number(), page: z12.number(), limit: z12.number() });
@@ -513,6 +532,8 @@ var IamSystemUsersResponseSchema = z12.object({ systemUsers: z12.array(IamSystem
 var IamSystemUserResponseSchema = z12.object({ systemUser: IamSystemUserSchema });
 var IamSessionsResponseSchema = z12.object({ sessions: z12.array(IamSessionSchema) });
 var IamAuditResponseSchema = z12.object({ events: z12.array(IamAuditEventSchema), total: z12.number(), page: z12.number(), limit: z12.number() });
+var IamSigningKeysResponseSchema = z12.object({ keys: z12.array(IamSigningKeySchema) });
+var IamSigningKeyResponseSchema = z12.object({ key: IamSigningKeySchema });
 var IamPasswordPolicyResponseSchema = z12.object({ policy: IamPasswordPolicySchema });
 var CreateIamUserRequestSchema = CreateUserSchema;
 var UpdateIamUserRequestSchema = UpdateUserSchema;
@@ -615,6 +636,10 @@ export {
   IamServiceAccountsResponseSchema,
   IamSessionSchema,
   IamSessionsResponseSchema,
+  IamSigningKeyResponseSchema,
+  IamSigningKeySchema,
+  IamSigningKeyVersionSchema,
+  IamSigningKeysResponseSchema,
   IamSuccessResponseSchema,
   IamSystemUserResponseSchema,
   IamSystemUserSchema,
@@ -695,6 +720,10 @@ export type IamServiceAccount = ZodTypes.infer<typeof IamServiceAccountSchema>;
 export type IamServiceAccountsResponse = ZodTypes.infer<typeof IamServiceAccountsResponseSchema>;
 export type IamSession = ZodTypes.infer<typeof IamSessionSchema>;
 export type IamSessionsResponse = ZodTypes.infer<typeof IamSessionsResponseSchema>;
+export type IamSigningKeyResponse = ZodTypes.infer<typeof IamSigningKeyResponseSchema>;
+export type IamSigningKey = ZodTypes.infer<typeof IamSigningKeySchema>;
+export type IamSigningKeyVersion = ZodTypes.infer<typeof IamSigningKeyVersionSchema>;
+export type IamSigningKeysResponse = ZodTypes.infer<typeof IamSigningKeysResponseSchema>;
 export type IamSuccessResponse = ZodTypes.infer<typeof IamSuccessResponseSchema>;
 export type IamSystemUserResponse = ZodTypes.infer<typeof IamSystemUserResponseSchema>;
 export type IamSystemUser = ZodTypes.infer<typeof IamSystemUserSchema>;
