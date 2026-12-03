@@ -81,6 +81,11 @@ The Swagger UI page at `/api/docs` answers 404 when `NODE_ENV=production`; set
   client address, by the stored lockout policy); an address that failed too often gets
   `429 RATE_LIMITED` there. `POST /auth/password` also allows five wrong current passwords per
   address in five minutes, and records `auth.password_change.failed`.
+- **Authorization codes are stored as digests.** The `authorization_codes` table held each
+  code as issued, so a copy of the table (a backup, a read-only query) held codes that could
+  be exchanged for ten minutes. It now holds `sha256:<digest>`; a presented value of that form
+  is never accepted. No migration: codes issued just before the upgrade stay exchangeable until
+  they expire.
 - **The per-address sign-in limit counts failures only.** The limiters on `POST /auth/login`,
   `POST /auth/mfa/challenge` and the two passkey sign-in routes counted every request, so
   somebody signing in correctly several times in a window was refused. A request is still
