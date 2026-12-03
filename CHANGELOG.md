@@ -12,6 +12,10 @@ the `auth.lockout` event receives it when one address becomes refused for an acc
 Audit rows older than `AUDIT_MAX_AGE_DAYS` (default 365) are now deleted from the database as
 the audit files already are, a bounded number per hour; set a larger value before upgrading to
 keep more history in the database. Anonymous reads no longer add `api.request` audit rows.
+**If your reverse proxy sends `X-Real-IP` but no `X-Forwarded-For`**, either have it send
+`X-Forwarded-For` or set `TRUST_X_REAL_IP=true` before upgrading; otherwise every client is
+seen as the proxy (one shared rate-limit budget, and per-account or per-client address
+allowlists stop matching). The suite ingress sends `X-Forwarded-For` and is not affected.
 The Swagger UI page at `/api/docs` answers 404 when `NODE_ENV=production`; set
 `IAM_API_DOCS_UI=true` to keep it. `/api/docs/openapi.json` is unchanged.
 
@@ -86,6 +90,13 @@ The Swagger UI page at `/api/docs` answers 404 when `NODE_ENV=production`; set
   be exchanged for ten minutes. It now holds `sha256:<digest>`; a presented value of that form
   is never accepted. No migration: codes issued just before the upgrade stay exchangeable until
   they expire.
+- **`X-Real-IP` is no longer read by default.** A trusted proxy that sent no `X-Forwarded-For`
+  had its `X-Real-IP` believed, but most proxies pass a caller's own `X-Real-IP` through unless
+  told to overwrite it, which let a caller behind such a proxy choose the address rate limits,
+  allowlists and the audit trail use. The header is now read only with `TRUST_X_REAL_IP=true`
+  (new, default `false`). The server warns once when a trusted proxy sends only `X-Real-IP`
+  while that is off, and once when a request from a private address carries a forwarding
+  header while `TRUSTED_PROXY_IPS` is empty.
 - **The per-address sign-in limit counts failures only.** The limiters on `POST /auth/login`,
   `POST /auth/mfa/challenge` and the two passkey sign-in routes counted every request, so
   somebody signing in correctly several times in a window was refused. A request is still

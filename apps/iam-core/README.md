@@ -172,7 +172,11 @@ themselves trusted proxies are skipped, and the first one that is not is the cli
 its left were sent by that client and are never used, so a caller cannot choose its own address by
 sending the header. List **every** proxy tier the request passes through (for example a load
 balancer in front of the reverse proxy): a tier that is not listed is taken to be the client.
-`X-Real-IP` is read only when a trusted proxy sends no `X-Forwarded-For`.
+`X-Real-IP` is not read by default, because a proxy that does not overwrite it passes the
+caller's own value through. With `TRUST_X_REAL_IP=true` it is read when a trusted proxy sends no
+`X-Forwarded-For`. The server warns once when it ignores a forwarding header for want of
+configuration: from a private peer while `TRUSTED_PROXY_IPS` is empty, or an `X-Real-IP` from a
+trusted proxy while `TRUST_X_REAL_IP` is off.
 The walk is HiveCommon's `resolveClientAddress()` (`@hivemagnus/hive-common/rate-limit`): it
 reads at most 32 entries from the right, and addresses are normalised, so an IPv4-mapped peer
 (`::ffff:192.0.2.1`) counts as `192.0.2.1` and IPv6 is lowercase and compressed. The list is

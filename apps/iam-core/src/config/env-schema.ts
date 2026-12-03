@@ -22,6 +22,12 @@ export const envSchema = z.object({
     .max(10 * 1024 * 1024)
     .default(1024 * 1024),
   TRUSTED_PROXY_IPS: z.string().default(''),
+  // Read X-Real-IP from a trusted proxy that sends no X-Forwarded-For. Off by default: a proxy
+  // that does not overwrite the header passes the caller's own value through.
+  TRUST_X_REAL_IP: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
 
   DATABASE_URL: z.string().min(1),
   REDIS_URL: z.string().default('redis://localhost:6379'),
