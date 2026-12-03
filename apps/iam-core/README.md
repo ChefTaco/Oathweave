@@ -151,6 +151,7 @@ directory; prefer absolute paths.
 | `WEBAUTHN_RP_ID` / `WEBAUTHN_RP_ORIGIN` | | `localhost` / `https://localhost` | WebAuthn relying party, e.g. `hive.example.com` / `https://hive.example.com` |
 | `IAM_PUBLIC_URL` | | | Public HTTPS URL of this server; discovery metadata names endpoints under it (falls back to an HTTPS `JWT_ISSUER`; 503 otherwise) |
 | `TRUSTED_PROXY_IPS` | | | Reverse proxies whose `X-Forwarded-For` is believed: comma-separated addresses, CIDR ranges, IPv4 wildcards (`10.*.*.*`) or the presets `loopback`, `private`, `linklocal`. See [Client addresses](#client-addresses) |
+| `IAM_KEY_STORE_KEK_FILE` | | | Absolute path of an owner-only file with the [key store](../../docs/KEY_STORE.md)'s key-encryption key (64 hexadecimal characters). Keep it out of backups that hold the database |
 
 `hive-iam-server env-schema` prints the full list as JSON. Further options
 (token lifetimes, rate limits, previous signing keys for rotation,
@@ -212,6 +213,7 @@ hive-iam-server check     Validate config, TLS, data directory, signing keys and
 hive-iam-server env-schema  Print the environment variables as JSON
 hive-iam-server reset-admin Reset the admin password from IAM_RESET_PASSWORD
 hive-iam-server issue-reset-token  Issue a one-use recovery token for one account (digest only)
+hive-iam-server keys list|create|rotate|disable|sign  The key store (see docs/KEY_STORE.md)
 hive-iam-server upgrade|rollback   Delegate to the owner-run Hive launcher (see Managed upgrades)
 Options: --env-file <path> (repeatable), --no-migrate, --relax-auth-limits, --help, --version
 ```
@@ -273,7 +275,7 @@ Oathweave 2.x.
 `/api/v1/groups`, `/api/v1/service-accounts`, `/api/v1/clients`,
 `/api/v1/tokens`, `/api/v1/sessions`, `/api/v1/system-users`,
 `/api/v1/devices`, `/api/v1/password-policy`, `/api/v1/audit`,
-`/api/v1/enrollments`, `/api/v1/browser`, `/api/v1/hive/events`, `/api/v1/oauth/*` (including `/.well-known/openid-configuration` and `/jwks`).
+`/api/v1/enrollments`, `/api/v1/browser`, `/api/v1/hive/events`, `/api/v1/keys`, `/api/v1/oauth/*` (including `/.well-known/openid-configuration` and `/jwks`).
 
 For generic OAuth 2.0 / OpenID Connect relying parties, discovery is also served at the issuer
 (`/.well-known/openid-configuration` and `/.well-known/oauth-authorization-server`, under an
@@ -397,6 +399,16 @@ Error responses for the client's callback carry `error`, `error_description`, `s
 `access_denied`, and so does a declined consent. The browser API returns these as JSON with
 `redirectTo`, the registered callback with the error added. A `GET` with `prompt=none`
 redirects there directly.
+
+### Key store
+
+Oathweave holds named Ed25519 signing keys with versions; the Hive suite controller signs backup
+exports with one. Private keys are stored sealed under a key-encryption key that lives in a file
+outside the database (`IAM_KEY_STORE_KEK_FILE`) and must stay out of backups. Keys are created,
+rotated, disabled and used to sign with the `keys` commands on the server; the API only lists
+them and their public keys (`GET /api/v1/keys`, `GET /api/v1/keys/{name}`, permission
+`iam:keys:read`). The design, the commands, the signed message format and what to do on upgrade,
+rotation and restore are in [docs/KEY_STORE.md](../../docs/KEY_STORE.md).
 
 ### Session revocation feed
 
