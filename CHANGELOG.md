@@ -48,6 +48,12 @@ keep more history in the database. Anonymous reads no longer add `api.request` a
   verifies access tokens with RS256 only, and a token that states a `purpose` (the sign-in
   challenge, the authorization ticket, the browser session cookie) is never accepted as an
   access token, whatever else it carries. Tokens the server issues are unaffected.
+- **Token-exchange clients are reserved for `SUPER_ADMIN`.** Somebody with
+  `iam:clients:write` could create a client with the token-exchange grant, or rotate the secret
+  of one named in `IAM_TOKEN_EXCHANGE_POLICIES`, and so mint tokens that act for other people.
+  Creating, changing, re-keying or deleting a client that has the token-exchange grant, or that
+  the policies name as an exchanging client or as an actor, now needs `SUPER_ADMIN`, like
+  sign-in clients. Other callers get `403 PRIVILEGE_ESCALATION`.
 - **The per-address sign-in limit counts failures only.** The limiters on `POST /auth/login`,
   `POST /auth/mfa/challenge` and the two passkey sign-in routes counted every request, so
   somebody signing in correctly several times in a window was refused. A request is still

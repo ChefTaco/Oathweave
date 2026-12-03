@@ -99,8 +99,8 @@ clientsRouter.patch('/:id', requirePermission('iam:clients:write'), async (c) =>
   const current = await prisma.client.findUnique({ where: { id: clientId }, select: { name: true, grantTypes: true } })
   if (!current) throw new ApiError(404, 'NOT_FOUND', 'Client not found')
   const actor = await resolveActor(c)
-  assertMayManageClient(actor, current, 'change this client')
-  if (body.grantTypes !== undefined) assertMayManageClient(actor, { name: current.name, grantTypes: body.grantTypes }, 'give this client these grant types')
+  assertMayManageClient(actor, { ...current, id: clientId }, 'change this client')
+  if (body.grantTypes !== undefined) assertMayManageClient(actor, { id: clientId, name: current.name, grantTypes: body.grantTypes }, 'give this client these grant types')
 
   const data: Record<string, unknown> = {}
   if (body.description !== undefined) data['description'] = body.description
