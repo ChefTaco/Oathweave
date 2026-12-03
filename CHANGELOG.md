@@ -62,6 +62,11 @@ keep more history in the database. Anonymous reads no longer add `api.request` a
 - **A system login cannot be mapped to a reserved Linux account.** `POST /system-users` refuses
   `root` and the accounts a distribution or its services own (`daemon`, `www-data`, `sshd`,
   `systemd-*` and the like) with 400. Existing mappings are not changed.
+- **Running the seed again no longer turns a disabled client back on.** The seed set
+  `active: true` on the built-in `hive-router`, `security-exporter` and `example-portal`
+  clients every time it ran, undoing an administrator's `PATCH /clients/:id {"active": false}`.
+  It now sets `active` only when it creates a client. To turn one back on, use
+  `PATCH /clients/:id {"active": true}`.
 - **The per-address sign-in limit counts failures only.** The limiters on `POST /auth/login`,
   `POST /auth/mfa/challenge` and the two passkey sign-in routes counted every request, so
   somebody signing in correctly several times in a window was refused. A request is still

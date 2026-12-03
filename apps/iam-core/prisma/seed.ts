@@ -268,7 +268,7 @@ async function seedRecords(
     update: {
       name: 'hive-router',
       description: 'Hive Router Admin UI OIDC Client',
-      active: true,
+      // `active` is left as it is: a client an administrator turned off stays off when the seed runs again.
       firstParty: true,
       clientType: 'confidential',
       ...(configuredRouterRedirectUri
@@ -320,7 +320,6 @@ async function seedRecords(
       update: {
         name: 'security-exporter',
         description: 'Read-only IAM audit and security event exporter',
-        active: true,
         firstParty: true,
         clientType: 'confidential',
         redirectUris: '[]',
@@ -373,7 +372,6 @@ async function seedRecords(
       update: {
         name: 'example-portal',
         description: 'Example Portal read-only OIDC client',
-        active: true,
         firstParty: true,
         clientType: 'confidential',
         redirectUris: JSON.stringify([examplePortalRedirectUri]),
