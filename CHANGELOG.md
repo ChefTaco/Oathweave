@@ -2,22 +2,32 @@
 
 ## [Unreleased]
 
-**Upgrade notes.** No database migration. Failed sign-ins no longer lock an account (see
-Security); an account locked by failed sign-ins under an older release stays locked until that
-lock runs out (15 minutes by default, one day at most) or an administrator unlocks it. The
-stored password policy's `lockoutAttempts` and `lockoutDurationMin` keep their meaning per
-client address, and `RATE_LIMIT_MAX_ATTEMPTS` now counts failed sign-ins only. A consumer of
-the `auth.lockout` event receives it when one address becomes refused for an account
-(`ipAddress` names it), not when the account is locked.
-Audit rows older than `AUDIT_MAX_AGE_DAYS` (default 365) are now deleted from the database as
-the audit files already are, a bounded number per hour; set a larger value before upgrading to
-keep more history in the database. Anonymous reads no longer add `api.request` audit rows.
-**If your reverse proxy sends `X-Real-IP` but no `X-Forwarded-For`**, either have it send
-`X-Forwarded-For` or set `TRUST_X_REAL_IP=true` before upgrading; otherwise every client is
-seen as the proxy (one shared rate-limit budget, and per-account or per-client address
-allowlists stop matching). The suite ingress sends `X-Forwarded-For` and is not affected.
-The Swagger UI page at `/api/docs` answers 404 when `NODE_ENV=production`; set
-`IAM_API_DOCS_UI=true` to keep it. `/api/docs/openapi.json` is unchanged.
+**Upgrade notes.** No database migration; rolling back to 2.9.3 is safe (same schema). What
+changes for operators:
+
+- **Sign-in limits.** Failed sign-ins no longer lock an account (see Security). An account
+  locked by failed sign-ins under an older release stays locked until that lock runs out (15
+  minutes by default, one day at most) or an administrator unlocks it. The stored password
+  policy's `lockoutAttempts` and `lockoutDurationMin` keep their meaning per client address,
+  and `RATE_LIMIT_MAX_ATTEMPTS` now counts failed sign-ins only. A consumer of the
+  `auth.lockout` event receives it when one address becomes refused for an account
+  (`ipAddress` names it), not when the account is locked.
+- **Audit history.** Audit rows older than `AUDIT_MAX_AGE_DAYS` (default 365) are now deleted
+  from the database, as the audit files already are, a bounded number per hour. Set a larger
+  value before upgrading to keep more history in the database. Anonymous reads no longer add
+  `api.request` audit rows.
+- **Reverse proxies that send `X-Real-IP` but no `X-Forwarded-For`.** Have the proxy send
+  `X-Forwarded-For`, or set `TRUST_X_REAL_IP=true`, before upgrading; otherwise every client
+  is seen as the proxy (one shared rate-limit budget, and per-account or per-client address
+  allowlists stop matching). The suite ingress sends `X-Forwarded-For` and is not affected.
+- **API browser.** The Swagger UI page at `/api/docs` answers 404 when `NODE_ENV=production`;
+  set `IAM_API_DOCS_UI=true` to keep it. `/api/docs/openapi.json` is unchanged.
+- **System logins.** Turning sudo on for a system login needs `iam:system:sudo`, and a login
+  cannot be mapped to `root` or another reserved Linux account. Existing logins are unchanged.
+- **Clients.** Managing a token-exchange client needs `SUPER_ADMIN`. Running the seed again no
+  longer re-enables a built-in client that was turned off.
+- **New optional settings:** `ARGON2_MAX_CONCURRENCY` (4), `ARGON2_MAX_QUEUE` (64),
+  `TRUST_X_REAL_IP` (`false`), `IAM_API_DOCS_UI` (unset). No existing setting is renamed.
 
 ### Security
 
