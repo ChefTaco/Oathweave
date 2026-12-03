@@ -2,8 +2,12 @@
 
 ## [Unreleased]
 
-**Upgrade notes.** No database migration; rolling back to 2.9.3 is safe (same schema). What
-changes for operators:
+**Upgrade notes.** No database migration; rolling back to 2.9.3 is safe (same schema), with one
+exception. Once this release has started with an `IAM_TOKEN_EXCHANGE_POLICIES` entry for a client
+managed through `IAM_MACHINE_CLIENT_SECRETS`, that client's stored record holds the token-exchange
+grant, and 2.9.3 and earlier refuse to start on a managed client with any grant other than
+`client_credentials`. Before rolling back, remove the entry, restart this release and check that
+the start log says `token exchange withdrawn` for the client. What changes for operators:
 
 - **Sign-in limits.** Failed sign-ins no longer lock an account (see Security). An account
   locked by failed sign-ins under an older release stays locked until that lock runs out (15
