@@ -44,6 +44,10 @@ keep more history in the database. Anonymous reads no longer add `api.request` a
   token that states a `purpose`, and requires `sub`, a known `actorType` and the `roles` and
   `permissions` arrays every access token carries (a token without them used to be read as
   having none).
+- **Access-token verification names its algorithm and refuses purpose tokens.** The server
+  verifies access tokens with RS256 only, and a token that states a `purpose` (the sign-in
+  challenge, the authorization ticket, the browser session cookie) is never accepted as an
+  access token, whatever else it carries. Tokens the server issues are unaffected.
 - **The per-address sign-in limit counts failures only.** The limiters on `POST /auth/login`,
   `POST /auth/mfa/challenge` and the two passkey sign-in routes counted every request, so
   somebody signing in correctly several times in a window was refused. A request is still
