@@ -512,3 +512,40 @@ model RevocationEvent {
   @@index([occurredAt])
   @@map("revocation_events")
 }
+
+// ─── Key store ─────────────────────────────────────────────────────────────
+// Named Ed25519 signing keys. A key has versions: rotation adds one, the newest signs, and
+// every version's public key stays for verification. A private key exists only sealed
+// (AES-256-GCM) under the key-encryption key of IAM_KEY_STORE_KEK_FILE, which is never stored
+// here; a version that was rotated out, and every version of a disabled key, has none.
+model SigningKey {
+  id          String    @id @default(cuid())
+  name        String    @unique
+  algorithm   String    @default("Ed25519")
+  description String?
+  status      String    @default("active") // "active" | "disabled"
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  disabledAt  DateTime?
+
+  versions SigningKeyVersion[]
+
+  @@map("signing_keys")
+}
+
+model SigningKeyVersion {
+  id               String    @id @default(cuid())
+  keyId            String
+  version          Int
+  publicKeyJwk     String    // JSON: {"kty":"OKP","crv":"Ed25519","x":"..."}
+  fingerprint      String    @unique // SHA-256 of the public key's SPKI DER, lowercase hex
+  sealedPrivateKey String?   // null once rotated out or disabled
+  kekId            String    // which key-encryption key sealed it: a derived label, not the key
+  createdAt        DateTime  @default(now())
+  retiredAt        DateTime?
+
+  key SigningKey @relation(fields: [keyId], references: [id], onDelete: Restrict)
+
+  @@unique([keyId, version])
+  @@map("signing_key_versions")
+}
