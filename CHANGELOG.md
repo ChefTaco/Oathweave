@@ -2,8 +2,11 @@
 
 ## [Unreleased]
 
-**Upgrade notes.** One database migration, applied on start under `HIVE_AUTO_MIGRATE=true` or by
-`migrate`; a Hive suite upgrade to this release needs `--allow-migrations`:
+## [2.10.0] - 2026-12-03
+
+**Upgrade notes.** Replace the image with `ghcr.io/cheftaco/oathweave:2.10.0`. One database
+migration, applied on start under `HIVE_AUTO_MIGRATE=true` or by `migrate`; a Hive suite upgrade
+to this release needs `--allow-migrations`:
 
 - `20261203000000_key_store` adds the `signing_keys` and `signing_key_versions` tables of the
   [key store](docs/KEY_STORE.md) and gives the built-in `SUPER_ADMIN`, `IAM_ADMIN` and `OPERATOR`
