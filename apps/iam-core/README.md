@@ -289,8 +289,9 @@ page where people enter the code. The device calls `POST /api/v1/oauth/device_au
 shows `user_code` and `verification_uri`, and polls `POST /api/v1/oauth/token`; the page reads the
 request with `GET /api/v1/oauth/device?user_code=` and approves or denies it with
 `POST /api/v1/oauth/device` for the signed-in person.
-The OpenAPI document is served at `/api/docs/openapi.json`, with Swagger UI at
-`/api/docs`.
+The OpenAPI document is served at `/api/docs/openapi.json`. The Swagger UI page at `/api/docs`
+loads its script from a public CDN (one pinned version), so with `NODE_ENV=production` it
+answers 404 unless `IAM_API_DOCS_UI=true` is set.
 
 Token exchange (RFC 8693) lets a suite service that holds a person's token trade it at
 `POST /api/v1/oauth/token` (`grant_type=urn:ietf:params:oauth:grant-type:token-exchange`,

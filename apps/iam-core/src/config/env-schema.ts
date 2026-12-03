@@ -91,6 +91,13 @@ export const envSchema = z.object({
     .default('true')
     .transform((value) => value === 'true'),
 
+  // The Swagger UI page at /api/docs loads its assets from a public CDN. Unset: on outside
+  // production, off in production. The OpenAPI document is served either way.
+  IAM_API_DOCS_UI: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((value) => (value === undefined ? undefined : value === 'true')),
+
   IAM_AGENT_SECRET: z.string().min(16),
   IAM_MACHINE_CLIENT_POLICIES: z.string().optional(),
   IAM_MACHINE_CLIENT_SECRETS: z.string().optional(),

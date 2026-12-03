@@ -12,6 +12,8 @@ the `auth.lockout` event receives it when one address becomes refused for an acc
 Audit rows older than `AUDIT_MAX_AGE_DAYS` (default 365) are now deleted from the database as
 the audit files already are, a bounded number per hour; set a larger value before upgrading to
 keep more history in the database. Anonymous reads no longer add `api.request` audit rows.
+The Swagger UI page at `/api/docs` answers 404 when `NODE_ENV=production`; set
+`IAM_API_DOCS_UI=true` to keep it. `/api/docs/openapi.json` is unchanged.
 
 ### Security
 
@@ -67,6 +69,11 @@ keep more history in the database. Anonymous reads no longer add `api.request` a
   clients every time it ran, undoing an administrator's `PATCH /clients/:id {"active": false}`.
   It now sets `active` only when it creates a client. To turn one back on, use
   `PATCH /clients/:id {"active": true}`.
+- **The API browser page is off in production.** `/api/docs` served a page on the identity
+  origin that loads `swagger-ui-dist` from a public CDN with no version pin and no content
+  security policy. In production the page now answers 404 unless `IAM_API_DOCS_UI=true`; when
+  it is served, the CDN bundle is pinned to one version and a content security policy limits
+  the page to that CDN and this server. `/api/docs/openapi.json` is always served.
 - **The per-address sign-in limit counts failures only.** The limiters on `POST /auth/login`,
   `POST /auth/mfa/challenge` and the two passkey sign-in routes counted every request, so
   somebody signing in correctly several times in a window was refused. A request is still

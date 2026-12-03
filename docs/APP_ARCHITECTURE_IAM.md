@@ -95,7 +95,7 @@ get short-lived resource tokens on demand, with no long-lived bearer token to re
 - `/api/v1/browser` (browser session and logout)
 - `/api/v1/oauth/*`, including `/api/v1/oauth/.well-known/openid-configuration` and `/api/v1/oauth/jwks`
 - `/api/v1/health`
-- `/api/docs` (Swagger UI and `/api/docs/openapi.json`)
+- `/api/docs/openapi.json`, and the Swagger UI page at `/api/docs` (off in production unless `IAM_API_DOCS_UI=true`)
 
 Generated OpenAPI snapshots for IAM live at [`openapi.json`](openapi.json). Run `npm run generate:openapi` from the repo root after intentional route/schema changes.
 
