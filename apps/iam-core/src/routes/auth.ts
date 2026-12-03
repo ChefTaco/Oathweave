@@ -5,7 +5,7 @@ import { SignJWT } from 'jose'
 import { randomBytes } from 'node:crypto'
 import { prisma } from '../db/client.js'
 import { authMiddleware } from '../middleware/auth.js'
-import { rateLimitMiddleware } from '../middleware/rate-limit.js'
+import { authAttemptSucceeded, rateLimitMiddleware } from '../middleware/rate-limit.js'
 import { userTokenGrants } from '../services/effective-grants.js'
 import { verifyPassword, hashPassword, verifyAgainstDummyHash } from '../services/password-service.js'
 import {
@@ -36,7 +36,15 @@ import {
 } from '../schemas/auth.js'
 import { ApiError } from '../types/index.js'
 import { env } from '../config/env.js'
-import { accountLockActive, authLimitsRelaxed, lockoutAfterFailure } from '../config/auth-limits.js'
+import { accountLockActive, authLimitsRelaxed } from '../config/auth-limits.js'
+import {
+  clearAccountSignInFailures,
+  clearSignInFailures,
+  recordSignInFailure,
+  signInDelay,
+  signInThrottleState,
+  unknownAccountKey,
+} from '../services/sign-in-throttle.js'
 import { checkIpAllowlist } from '../utils/ip-allowlist.js'
 import {
   getDefaultPolicy,
@@ -71,7 +79,7 @@ export const authRouter = new Hono()
 // POST /login
 authRouter.post(
   '/login',
-  rateLimitMiddleware({ keyPrefix: 'rl:login', authAttempt: true }),
+  rateLimitMiddleware({ keyPrefix: 'rl:login', authAttempt: true, failuresOnly: true }),
   async (c) => {
     const { username, password } = await parseBody(c, LoginSchema)
     const ip = getClientIp(c)
@@ -84,9 +92,17 @@ authRouter.post(
       },
     })
 
+    // Failed sign-ins are counted per account and client address (services/sign-in-throttle.ts).
+    // A name no account matches is counted and slowed the same way, so neither tells them apart.
+    const lockoutPolicy = await getDefaultPolicy()
+    const accountKey = user ? user.id : unknownAccountKey(username)
+    const throttle = await signInThrottleState(accountKey, ip, lockoutPolicy)
+    await signInDelay(throttle)
+
     if (!user) {
       // Same verification cost as a real account, so timing does not reveal unknown usernames.
       await verifyAgainstDummyHash(password)
+      await recordSignInFailure(accountKey, ip, lockoutPolicy)
       await logAuditEvent({
         eventType: 'auth.login.failed',
         category: 'AUTHENTICATION',
@@ -109,7 +125,7 @@ authRouter.post(
     // account costs, so neither state can be told from a wrong password by timing.
     const valid = await verifyPassword(user.passwordHash, password)
 
-    // Check lockout
+    // An administrator's lock refuses every sign-in.
     if (accountLockActive(user.lockedUntil)) {
       throw new ApiError(
         401,
@@ -126,21 +142,42 @@ authRouter.post(
       )
     }
 
+    // This address already failed too often for this account: refused whatever it presents, and
+    // answered like a wrong password. Other addresses are not affected.
+    if (throttle.blocked) {
+      await logAuditEvent({
+        eventType: 'auth.login.failed',
+        category: 'AUTHENTICATION',
+        actorId: user.id,
+        actorType: 'USER',
+        actorEmail: user.email,
+        ipAddress: ip,
+        userAgent,
+        action: 'login',
+        outcome: 'FAILURE',
+        detail: { reason: 'too_many_failures' },
+        source: 'iam-api',
+      })
+      throw new ApiError(
+        401,
+        'INVALID_CREDENTIALS',
+        'Invalid username or password',
+      )
+    }
+
     if (!valid) {
-      // Increment failure count. Relaxed mode records nothing against the
-      // account, so disabling it cannot lock on a counter inflated by testing.
+      // Count the failure against this account from this address. Relaxed mode records nothing,
+      // so disabling it cannot refuse on a counter inflated by testing. `failedAttempts` on the
+      // account is what administrators see; it no longer locks anything.
       const relaxed = authLimitsRelaxed()
-      const attempts = user.failedAttempts + 1
-      const lockout = lockoutAfterFailure(await getDefaultPolicy(), attempts)
-      const lockUpdate = lockout
-        ? { failedAttempts: attempts, lockedUntil: lockout }
-        : { failedAttempts: attempts }
+      const failure = await recordSignInFailure(accountKey, ip, lockoutPolicy)
+      const attempts = relaxed ? user.failedAttempts + 1 : failure.attempts
 
       if (!relaxed)
-        await prisma.user.update({ where: { id: user.id }, data: lockUpdate })
+        await prisma.user.update({ where: { id: user.id }, data: { failedAttempts: { increment: 1 } } })
 
-      // Emit lockout notification when account gets locked
-      if (!relaxed && lockout) {
+      // Notify when this address becomes refused for the account
+      if (failure.blockedUntil) {
         eventBus
           .publish('auth.lockout', {
             userId: user.id,
@@ -149,7 +186,7 @@ authRouter.post(
             ipAddress: ip,
             userAgent,
             attempts,
-            lockedUntil: lockout.toISOString(),
+            lockedUntil: failure.blockedUntil.toISOString(),
           })
           .catch(() => {})
       }
@@ -210,8 +247,11 @@ authRouter.post(
 
     const { roles, permissions } = await userTokenGrants(user.id)
 
+    // The password was right: this request does not use up the address's sign-in budget.
+    authAttemptSucceeded(c)
+
     // ── Password expiry check ──
-    const policy = await getDefaultPolicy()
+    const policy = lockoutPolicy
     if (isPasswordExpired(user.passwordChangedAt, policy.maxAgeDays)) {
       return c.json(
         {
@@ -273,6 +313,7 @@ authRouter.post(
         lastLoginIp: ip,
       },
     })
+    await clearSignInFailures(user.id, ip)
     const { sessionId, riskScore, riskFactors } = await createSession(
       user.id,
       ip,
@@ -807,6 +848,7 @@ authRouter.post(
     max: 5,
     windowMs: 300_000,
     authAttempt: true,
+    failuresOnly: true,
   }),
   async (c) => {
     const { mfaToken, code } = await parseBody(c, MfaChallengeSchema)
@@ -827,6 +869,12 @@ authRouter.post(
       throw new ApiError(401, 'INVALID_CREDENTIALS', 'Invalid credentials')
     }
 
+    // Wrong codes are counted per account and client address, like wrong passwords: this address
+    // is refused once it has failed too often, and nobody else is.
+    const lockoutPolicy = await getDefaultPolicy()
+    if ((await signInThrottleState(userId, ip, lockoutPolicy)).blocked)
+      throw new ApiError(401, 'INVALID_CREDENTIALS', 'Invalid credentials')
+
     // Try TOTP first, then backup codes
     let usedBackupCode = false
     let backupReplacement: string | undefined
@@ -842,15 +890,11 @@ authRouter.post(
       const backupCodes: string[] = JSON.parse(user.mfaBackupCodes || '[]')
       const matchIdx = await verifyBackupCode(code, backupCodes)
       if (matchIdx === -1) {
-        const attempts = user.failedAttempts + 1
-        const lockout = lockoutAfterFailure(await getDefaultPolicy(), attempts)
+        await recordSignInFailure(userId, ip, lockoutPolicy)
         if (!authLimitsRelaxed())
           await prisma.user.update({
             where: { id: userId },
-            data: {
-              failedAttempts: attempts,
-              ...(lockout ? { lockedUntil: lockout } : {}),
-            },
+            data: { failedAttempts: { increment: 1 } },
           })
         await logAuditEvent({
           eventType: 'auth.mfa_challenge.failed',
@@ -877,6 +921,7 @@ authRouter.post(
       usedBackupCode = true
     }
 
+    authAttemptSucceeded(c)
     await consumeLoginChallenge(mfaToken)
     if (backupReplacement !== undefined) {
       const consumed = await prisma.user.updateMany({
@@ -906,6 +951,7 @@ authRouter.post(
         lastLoginIp: ip,
       },
     })
+    await clearSignInFailures(userId, ip)
     const tokenPair = await issueTokenPair(
       userId,
       user.email,
@@ -1137,6 +1183,8 @@ authRouter.post(
         where: { userId: resetToken.userId },
       })
     })
+
+    await clearAccountSignInFailures(resetToken.userId)
 
     // Record in password history
     if (policy) {

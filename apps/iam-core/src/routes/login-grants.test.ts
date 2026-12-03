@@ -80,6 +80,14 @@ vi.mock('../services/password-service.js', () => ({
   verifyPassword: state.verifyPassword,
   hashPassword: vi.fn(),
 }))
+vi.mock('../services/sign-in-throttle.js', () => ({
+  signInThrottleState: async () => ({ blocked: false, delayMs: 0 }),
+  signInDelay: async () => {},
+  recordSignInFailure: async () => ({ attempts: 1, blockedUntil: undefined }),
+  clearSignInFailures: async () => {},
+  clearAccountSignInFailures: async () => {},
+  unknownAccountKey: (name: string) => `name:${name}`,
+}))
 vi.mock('../services/audit-service.js', () => ({ logAuditEvent: state.audit }))
 vi.mock('../services/event-bus.js', () => ({
   eventBus: { publish: state.publish },

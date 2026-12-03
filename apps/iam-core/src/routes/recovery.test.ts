@@ -67,6 +67,15 @@ vi.mock('../queue/audit-queue.js', () => ({
 vi.mock('../middleware/rate-limit.js', () => ({
   rateLimitMiddleware: () => async (_c: unknown, next: () => Promise<void>) =>
     next(),
+  authAttemptSucceeded: () => {},
+}))
+vi.mock('../services/sign-in-throttle.js', () => ({
+  signInThrottleState: async () => ({ blocked: false, delayMs: 0 }),
+  signInDelay: async () => {},
+  recordSignInFailure: async () => ({ attempts: 1, blockedUntil: undefined }),
+  clearSignInFailures: async () => {},
+  clearAccountSignInFailures: async () => {},
+  unknownAccountKey: (name: string) => `name:${name}`,
 }))
 vi.mock('../services/audit-service.js', () => ({ logAuditEvent: mock.audit }))
 vi.mock('../services/password-policy-service.js', () => ({

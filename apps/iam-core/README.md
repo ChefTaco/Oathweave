@@ -219,10 +219,26 @@ usable and 1 otherwise, so it works as a pre-start gate. `start --no-migrate`
 refuses to start while migrations are pending, for operators who migrate as a
 separate step.
 
+### Failed sign-ins
+
+Only failed attempts are counted, and they never lock an account. After the password
+policy's `lockoutAttempts` wrong passwords or second-factor codes from one client address for
+one account (default 5), that address is refused for that account for `lockoutDurationMin`
+minutes (default 15), whatever it presents; the account's owner keeps signing in from any
+other address, with the password, a passkey or a second factor. An IPv6 address counts as its
+/64 network. Failures from other addresses only slow the account's next password sign-ins, by
+3 seconds at most. A correct sign-in forgets the failures of its own address, and they are
+forgotten in any case once `lockoutDurationMin` has passed. Independently, one address is
+refused after `RATE_LIMIT_MAX_ATTEMPTS` failed sign-ins in `RATE_LIMIT_WINDOW_MS` (default 5 in
+15 minutes), whatever accounts it names; correct sign-ins do not use up that budget. Only an
+administrator's lock (`POST /users/:id/lock`) refuses an account everywhere; unlocking also
+clears the account's failure counts. Set `TRUSTED_PROXY_IPS` when a reverse proxy is in front,
+otherwise every client shares the proxy's address and its budget.
+
 `start --relax-auth-limits`, or `RELAX_AUTH_LIMITS=true` for containers, is for
 testing only. Sign-in, MFA, passkey and step-up throttles stay enabled with a
-ceiling of 10000 attempts per window, and failed passwords or MFA codes neither
-count against an account nor lock it. Failure locks already on an account are
+ceiling of 10000 attempts per window, and failed passwords or MFA codes are not
+counted at all. Failure locks left on an account by an older release are
 ignored while the mode is on; administrator locks, the password recovery
 throttles and all credential checks still apply. Nothing is written to the
 stored password policy or to accounts, so removing the flag restores normal

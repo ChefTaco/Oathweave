@@ -2,9 +2,33 @@
 
 ## [Unreleased]
 
-**Upgrade notes.** See the entries below for what changes for operators.
+**Upgrade notes.** No database migration. Failed sign-ins no longer lock an account (see
+Security); an account locked by failed sign-ins under an older release stays locked until that
+lock runs out (15 minutes by default, one day at most) or an administrator unlocks it. The
+stored password policy's `lockoutAttempts` and `lockoutDurationMin` keep their meaning per
+client address, and `RATE_LIMIT_MAX_ATTEMPTS` now counts failed sign-ins only. A consumer of
+the `auth.lockout` event receives it when one address becomes refused for an account
+(`ipAddress` names it), not when the account is locked.
 
 ### Security
+
+- **Failed sign-ins can no longer lock somebody else out.** Five wrong passwords from anywhere
+  used to lock the account for every sign-in method, the passkey and the second factor
+  included, so anyone who knew a username could keep its owner out; the failure count also
+  survived the lock, so one more wrong password locked it again. Failures are now counted per
+  account and client address: after `lockoutAttempts` failures, that address is refused for
+  that account for `lockoutDurationMin` minutes and nobody else is. Failures from other
+  addresses only delay the account's next password sign-ins, by at most 3 seconds. A correct
+  sign-in forgets its own address's failures, every count ends with its window, and
+  `POST /users/:id/unlock` and a completed password reset clear the account's counts. Failed
+  sign-ins no longer write `lockedUntil`; only `POST /users/:id/lock` does, and that lock
+  still refuses every sign-in. `failedAttempts` on a user is now informational (failed
+  attempts since the last sign-in).
+- **The per-address sign-in limit counts failures only.** The limiters on `POST /auth/login`,
+  `POST /auth/mfa/challenge` and the two passkey sign-in routes counted every request, so
+  somebody signing in correctly several times in a window was refused. A request is still
+  counted when it arrives and is taken back when the sign-in succeeds; refused and failed
+  requests stay counted. `RATE_LIMIT_MAX_ATTEMPTS` and `RATE_LIMIT_WINDOW_MS` are unchanged.
 
 - **Rate limits group IPv6 clients by /64.** The request limiters and the failed
   client-authentication counters keyed on the full address, so one IPv6 host (which usually
