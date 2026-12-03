@@ -5,6 +5,7 @@ import { ApiError } from '../types/index.js'
 import { isActorClaim } from '../services/actor-claim.js'
 import type { Principal } from '../types/index.js'
 import { isRouterProxyPrincipal, routerOperatorAttributed } from '../services/router-operator.js'
+import { actingPartyOf, runWithActingParty } from '../services/acting-party.js'
 
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
@@ -23,6 +24,26 @@ const USERINFO_PATH = '/api/v1/oauth/userinfo'
 const RELYING_PARTY_PATHS: ReadonlySet<string> = new Set([USERINFO_PATH, '/api/v1/auth/logout'])
 
 /**
+ * Where a delegated (token-exchange) token addressed to this API may go: the administration
+ * routes, each of which asks for a permission the token must carry, plus reading who it is for
+ * and ending its session. A delegation is for the permissions it lists. It is not the person:
+ * the routes that act as whoever is signed in without asking for a permission (password,
+ * factors, passkeys, devices, the person's own sessions, authorizing another client) stay closed
+ * to it, so the party a token was delegated to cannot use it to take over the account. Identity
+ * enrollment stays closed too: it mints further delegations for the person, and delegations do
+ * not chain.
+ */
+const DELEGATED_PATHS: ReadonlySet<string> = new Set([USERINFO_PATH, '/api/v1/auth/me', '/api/v1/auth/logout'])
+const DELEGATED_PREFIXES: readonly string[] = [
+  'users', 'roles', 'groups', 'service-accounts', 'system-users', 'clients', 'sessions',
+  'audit', 'password-policy', 'hive',
+].map((name) => `/api/v1/${name}`)
+
+function delegatedTokenMayCall(path: string): boolean {
+  return DELEGATED_PATHS.has(path) || DELEGATED_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))
+}
+
+/**
  * Whether a token may call this API at `path`. Native sign-in tokens (no client), service tokens
  * and tokens of a HiveXUI client whose browser policy names the `oathweave` audience manage
  * Oathweave. A person's token issued to any other client is for that client (or the product
@@ -31,8 +52,9 @@ const RELYING_PARTY_PATHS: ReadonlySet<string> = new Set([USERINFO_PATH, '/api/v
  */
 function mayUseThisApi(payload: AccessTokenPayload, path: string): boolean {
   if (payload.clientId === 'oathweave-enrollment') return path === USERINFO_PATH
-  // A delegated (token-exchange) token is for the downstream audience it names, not this API.
-  if (payload['act'] !== undefined) return payload.aud === 'oathweave' || path === USERINFO_PATH
+  // A delegated (token-exchange) token is for the downstream audience it names. When that is this
+  // API, it reaches the administration routes only.
+  if (payload['act'] !== undefined) return payload.aud === 'oathweave' ? delegatedTokenMayCall(path) : path === USERINFO_PATH
   if (!payload.clientId) return true
   const policy = Object.hasOwn(browserClientPolicies, payload.clientId) ? browserClientPolicies[payload.clientId] : undefined
   if (policy) return policy.audience === 'oathweave' || path === USERINFO_PATH
@@ -64,6 +86,8 @@ export const authMiddleware: MiddlewareHandler = async (c, next) => {
       ...(isActorClaim(payload['act']) ? { act: payload['act'] } : {}),
     })
     const principal = c.get('principal')
+    // The header gives the Router's token no authority (privilege-guard.ts). A write must still
+    // carry it, so the audit trail names the console operator the Router says it works for.
     if (
       isRouterProxyPrincipal(principal) &&
       !READ_METHODS.has(c.req.method) &&
@@ -81,5 +105,6 @@ export const authMiddleware: MiddlewareHandler = async (c, next) => {
     return c.json({ error: 'UNAUTHORIZED', message: 'Invalid token' }, 401)
   }
 
-  return next()
+  // Audit events written while the request runs name who it acts through (acting-party.ts).
+  return runWithActingParty(actingPartyOf(c.get('principal'), c.req.header('x-hive-operator')), next)
 }
