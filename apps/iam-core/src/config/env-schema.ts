@@ -104,6 +104,11 @@ export const envSchema = z.object({
     .optional()
     .transform((value) => (value === undefined ? undefined : value === 'true')),
 
+  // Owner-only file holding the key store's key-encryption key (64 hexadecimal characters).
+  // Only the path is configuration; the key itself is read when a key is created, rotated or
+  // used to sign, and is never logged. Keep the file out of anything that backs up the database.
+  IAM_KEY_STORE_KEK_FILE: z.string().regex(/^\/(?:[^/]+\/)*[^/]+$/).optional(),
+
   IAM_AGENT_SECRET: z.string().min(16),
   IAM_MACHINE_CLIENT_POLICIES: z.string().optional(),
   IAM_MACHINE_CLIENT_SECRETS: z.string().optional(),
