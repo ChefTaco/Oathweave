@@ -17,6 +17,9 @@ const ARGON2_OPTIONS: argon2.Options = {
   parallelism: 4,
 }
 
+/** What a managed client's record holds, whatever else the configuration lets the client do. */
+const MANAGED_GRANT_TYPES = '["client_credentials"]'
+
 export const prismaManagedClientStore: ManagedClientStore = {
   findById: (id) =>
     prisma.client.findUnique({
@@ -44,12 +47,15 @@ export const prismaManagedClientStore: ManagedClientStore = {
         clientType: 'confidential',
         firstParty: true,
         redirectUris: '[]',
-        grantTypes: '["client_credentials"]',
+        grantTypes: MANAGED_GRANT_TYPES,
       },
     })
   },
   updateSecretHash: async (id, secretHash) => {
     await prisma.client.update({ where: { id }, data: { secretHash } })
+  },
+  resetGrantTypes: async (id) => {
+    await prisma.client.update({ where: { id }, data: { grantTypes: MANAGED_GRANT_TYPES } })
   },
 }
 
@@ -58,7 +64,10 @@ export const argon2Hasher: SecretHasher = {
   verify: (hash, secret) => argon2.verify(hash, secret),
 }
 
-/** Startup step: the configured machine clients exist with their configured secrets. */
+/**
+ * Startup step: the configured machine clients exist with their configured secrets, as
+ * client_credentials-only clients.
+ */
 export async function reconcileConfiguredMachineClients(
   source: Record<string, string | undefined> = process.env,
 ): Promise<ReconcileResult[]> {

@@ -27,7 +27,14 @@ Readiness is `GET /api/v1/health/ready`; dependency detail is `GET /api/v1/healt
 
 ## Router Integration
 
-In a native Hive Router deployment, the UI does not receive IAM access tokens from Router. Browser requests call Router endpoints under `/api/iam/*`. Router strips browser credentials, uses the first-party `hive-router` OAuth client secret to request a short-lived client-credentials token from IAM, and forwards the API call to IAM with that server-side token.
+In a native Hive Router deployment, the UI does not receive IAM access tokens from Router. Browser requests call Router endpoints under `/api/iam/*`. Router strips browser credentials and forwards the API call to IAM with a server-side token. Which token depends on who the console operator is:
+
+- **An IAM user** (Router `HIVE_ROUTER_AUTH_MODE=iam-oidc`). The operator signed in to the console through the `hive-router` OIDC client. Router exchanges that person's token (RFC 8693 token exchange, `audience=oathweave`) for a five-minute token whose subject is the person and whose actor (`act.sub`) is `hive-router`. IAM authorizes the request as that person: the route permission must be one the person holds, and the privilege guard uses the grants the person holds when the request arrives, `SUPER_ADMIN` included. The policy for this exchange is built in (`BUILTIN_TOKEN_EXCHANGE_POLICIES` in `apps/iam-core/src/services/token-exchange.ts`): nothing has to be configured, the seeded client needs no extra grant type, and a `hive-router` entry in `IAM_TOKEN_EXCHANGE_POLICIES` replaces it. A `SUPER_ADMIN` is delegated every permission the policy lists.
+- **Not an IAM user** (Router `HIVE_ROUTER_AUTH_MODE=os`), and Router's own reads. Router uses its `hive-router` client-credentials token. The request has exactly the client's own permissions (below) and is never treated as `SUPER_ADMIN`: it cannot grant `SUPER_ADMIN` or a role with a permission the client does not hold, cannot change an account that holds either, and cannot change a sign-in or token-exchange client.
+
+Router names the console operator in the `x-hive-operator` header of requests made with its own token. The header is a claim Router writes itself, so it gives no authority; IAM records it in the audit trail (`detail.operator`, marked `claimedBy: "hive-router"`) and refuses a write that carries none. A Router that predates operator token exchange names an IAM user there (`authMode: "iam-oidc"`): the request is then limited to the permissions that both the client and that user hold, and still never acts as that user. Audit events of a request made with an exchanged token name the person as the actor and carry `clientId: "hive-router"` and `detail.act`.
+
+`IAM_LEGACY_ROUTER_OPERATOR_HEADER=true` restores the earlier rule for one release: the header decides who acts, and a header that names no IAM user acts without restriction. Anyone who holds the `hive-router` client secret can write that header, so use it only while a Router that predates operator token exchange is still running.
 
 The shared secret for this flow is stored in IAM env as `SEED_HIVE_ROUTER_CLIENT_SECRET` and in Router env as `HIVE_ROUTER_IAM_CLIENT_SECRET`. Current deploy behavior:
 
@@ -48,7 +55,7 @@ The seed (`apps/iam-core/prisma/seed.ts`) creates these confidential clients. Ex
 | Client ID | Created when | Grants | Notes |
 | --- | --- | --- | --- |
 | `hive` | always | authorization code, refresh, client credentials | Redirect URI from `SEED_HIVE_PUBLIC_URL`. |
-| `hive-router` | always | authorization code, refresh, client credentials | Redirect URI from `SEED_HIVE_ROUTER_REDIRECT_URI`; proxy permissions are allowlisted in its client policy (see above). |
+| `hive-router` | always | authorization code, refresh, client credentials, token exchange (built-in policy, audience `oathweave`) | Redirect URI from `SEED_HIVE_ROUTER_REDIRECT_URI`; proxy permissions are allowlisted in its client policy (see above). |
 | `security-exporter` | `SEED_SECURITY_EXPORTER_CLIENT_SECRET` is set | client credentials | Audience `hive-router`; limited to `iam:audit:read` and `router:security-events:read`. |
 | `example-portal` | `SEED_EXAMPLE_PORTAL_CLIENT_SECRET` is set | authorization code, refresh, client credentials | Example third-party OIDC client; audience `example-portal`, limited to `example-portal:read`. |
 
@@ -76,6 +83,20 @@ policy, so its tokens always carry an audience and an explicit permission allowl
 an administrator stays deactivated, and an existing registration that is not a client-credentials-only client
 is never converted: startup stops with a configuration error instead. Product-to-product calls use this to
 get short-lived resource tokens on demand, with no long-lived bearer token to renew.
+
+A listed client that also has an entry under its ID in `IAM_TOKEN_EXCHANGE_POLICIES` may exchange a person's
+token (RFC 8693), within that policy. The two settings are the whole authorization: both are read at start,
+so the client exchanges from the start that finds the entry and stops at the start that finds either gone.
+Nothing about it is stored. The client's record stays a client-credentials-only client, which is what
+`GET /clients` shows for it and what every release that knows managed clients can start on. A client an
+administrator deactivated exchanges nothing, and like every client that can mint tokens for other people it
+can be changed through the API only by a `SUPER_ADMIN`. A client that is not listed in
+`IAM_MACHINE_CLIENT_SECRETS` was registered by somebody: it exchanges only when an administrator gave its
+record the token-exchange grant as well.
+
+```json
+{"ardentstudio-magnus":{"subjectAudiences":["ardentstudio"],"audiences":{"magnus":{"permissions":["magnus:view","magnus:operate","magnus:admin"],"lifetimeSeconds":120}}}}
+```
 
 ## API Areas
 

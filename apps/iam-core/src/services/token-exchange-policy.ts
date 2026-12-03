@@ -5,6 +5,9 @@ const permission = z.string().regex(/^[a-z0-9-]+(?::[a-z0-9-]+)+$/)
 const audienceName = z.string().min(1).max(200)
 const clientId = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/)
 
+/** The RFC 8693 grant type, as a client's stored grant list names it. */
+export const TOKEN_EXCHANGE_GRANT = 'urn:ietf:params:oauth:grant-type:token-exchange'
+
 /**
  * The server-owned identity that mints identity-enrollment delegations. Its policy is built into
  * the server (token-exchange.ts), so no configured policy may claim it.

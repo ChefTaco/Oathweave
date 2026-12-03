@@ -155,8 +155,8 @@ directory; prefer absolute paths.
 
 `hive-iam-server env-schema` prints the full list as JSON. Further options
 (token lifetimes, rate limits, previous signing keys for rotation,
-`IAM_MACHINE_CLIENT_POLICIES`, `IAM_MACHINE_CLIENT_SECRETS`) are described in
-[`.env.example`](.env.example).
+`IAM_MACHINE_CLIENT_POLICIES`, `IAM_MACHINE_CLIENT_SECRETS`, `IAM_TOKEN_EXCHANGE_POLICIES`, the
+deprecated `IAM_LEGACY_ROUTER_OPERATOR_HEADER`) are described in [`.env.example`](.env.example).
 
 A missing or invalid setting, or an unreachable Redis, stops the server with a
 single line naming the variable or dependency and the fix, and exit code 1.
@@ -304,7 +304,11 @@ Token exchange (RFC 8693) lets a suite service that holds a person's token trade
 `subject_token`, `subject_token_type`, `audience`, optional `scope`) for a short-lived token
 addressed to one downstream service, narrowed to the permissions `IAM_TOKEN_EXCHANGE_POLICIES`
 lists for that audience which the person still holds. Only confidential clients with the
-token-exchange grant and a policy may exchange. The token:
+token-exchange grant and a policy may exchange. A client the installation manages
+(`IAM_MACHINE_CLIENT_SECRETS`) needs only the policy entry: the two settings together are its
+authorization, nothing is added to its stored record (the client list shows `client_credentials`
+alone for it), and removing the entry stops the exchange at the next start. A client registered
+by hand needs the grant on its own record as well. The token:
 
 - names the person (`sub`), the client it was issued to (`clientId`) and who acts for the person
   (`act.sub`, RFC 8693 §4.1); it shares the person's session, so signing out revokes it;
@@ -313,6 +317,13 @@ token-exchange grant and a policy may exchange. The token:
   token, has no refresh token and cannot be exchanged again (a token with `act` is refused as
   subject or actor);
 - carries no `auth_time`, so a downstream step-up check never treats it as a recent sign-in.
+
+A token with `audience=oathweave` is for administering this server: it reaches the routes that
+ask for a permission (users, roles, groups, service accounts, system logins, clients, sessions,
+audit, password policy, the revocation feed), `GET /auth/me`, UserInfo and `POST /auth/logout`.
+It is refused (`401 INVALID_AUDIENCE`) on the routes that act as the signed-in person without
+asking for a permission (password, factors, passkeys, devices, own sessions,
+`/oauth/authorize`). Of identity enrollment it may read the inventory, nothing else.
 
 Subject token types:
 
@@ -346,6 +357,22 @@ subject token type and `act`) or, for an authenticated client, `oauth.token_exch
 same engine and a built-in policy for the server-owned `oathweave-enrollment` actor (see
 [`docs/IDENTITY_ENROLLMENT.md`](../../docs/IDENTITY_ENROLLMENT.md)); no configured policy may use
 that name.
+
+One exchange policy is built in. The model gateway's `hive-router` client may exchange the token
+of a person who signed in to its console (the access or the refresh token, issued to
+`hive-router`) for a five-minute token with `audience=oathweave`, so identity administration
+through the gateway's console runs as that person and is recorded with the gateway as the actor:
+
+```json
+{"hive-router": {"subjectTokenTypes": ["access_token", "refresh_token"],
+  "audiences": {"oathweave": {"permissions": ["<the hive-router client policy's permissions>"], "lifetimeSeconds": 300}}}}
+```
+
+It needs no setting and no token-exchange entry in the seeded client's grant types; a
+`hive-router` entry in `IAM_TOKEN_EXCHANGE_POLICIES` replaces it, and a client turned off with
+`PATCH /clients/hive-router {"active": false}` exchanges nothing. A `SUPER_ADMIN` is delegated
+every permission the policy lists. The gateway's own client token never acts for a person: see
+[Router Integration](../../docs/APP_ARCHITECTURE_IAM.md#router-integration).
 
 Services that trust Oathweave tokens verify them locally with the Oathweave verifier in
 [`@hivemagnus/hive-common`](https://github.com/ChefTaco/HiveCommon).

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { parseClientPolicies } from './client-policy-schema.js'
 import {
+  managedClientIds,
   parseMachineClientSecrets,
   reconcileMachineClients,
   type ManagedClientRecord,
@@ -21,6 +22,8 @@ const policies = parseClientPolicies(
   }),
 )
 const secret = 'fake-machine-secret-'.padEnd(40, 'x')
+const EXCHANGE = 'urn:ietf:params:oauth:grant-type:token-exchange'
+const PAIR = JSON.stringify(['client_credentials', EXCHANGE])
 
 // A plain-text hasher keeps reconciliation tests fast; the argon2 hasher is
 // exercised separately below.
@@ -53,6 +56,10 @@ function memoryStore(records: ManagedClientRecord[] = []) {
     updateSecretHash: async (id, secretHash) => {
       writes.push('update:' + id)
       byId.set(id, { ...byId.get(id)!, secretHash })
+    },
+    resetGrantTypes: async (id) => {
+      writes.push('grants:' + id)
+      byId.set(id, { ...byId.get(id)!, grantTypes: '["client_credentials"]' })
     },
   }
   return { store, byId, writes }
@@ -182,11 +189,89 @@ describe('machine client reconciliation', () => {
     expect(writes).toEqual([])
   })
 
+  it('never takes over a client with any other grant, or with redirect URIs', async () => {
+    for (const grantTypes of [
+      [EXCHANGE],
+      ['client_credentials', EXCHANGE, 'refresh_token'],
+      ['client_credentials', 'authorization_code'],
+      ['client_credentials', 'client_credentials'],
+      [EXCHANGE, EXCHANGE],
+      ['client_credentials', 'urn:ietf:params:oauth:grant-type:device_code'],
+      [],
+    ]) {
+      const { store, writes } = memoryStore([managed({ grantTypes: JSON.stringify(grantTypes) })])
+      await expect(reconcileMachineClients({ 'fake-service': secret }, store, plainHasher)).rejects.toThrow(/will not be managed/u)
+      expect(writes).toEqual([])
+    }
+    const { store, writes } = memoryStore([managed({ grantTypes: PAIR, redirectUris: '["https://client.example.com/callback"]' })])
+    await expect(reconcileMachineClients({ 'fake-service': secret }, store, plainHasher)).rejects.toThrow(/will not be managed/u)
+    expect(writes).toEqual([])
+  })
+
   it('stores an argon2 hash that verifies only the configured secret', async () => {
     const hash = await argon2Hasher.hash(secret)
     expect(hash.startsWith('$argon2id$')).toBe(true)
     expect(hash).not.toContain(secret)
     expect(await argon2Hasher.verify(hash, secret)).toBe(true)
     expect(await argon2Hasher.verify(hash, secret + 'y')).toBe(false)
+  })
+})
+
+describe('the stored record of a managed client', () => {
+  it('reads a record that holds the token-exchange grant too, and puts it back to client_credentials alone', async () => {
+    for (const stored of [PAIR, JSON.stringify([EXCHANGE, 'client_credentials'])]) {
+      const { store, byId, writes } = memoryStore([managed({ grantTypes: stored })])
+      expect(await reconcileMachineClients({ 'fake-service': secret }, store, plainHasher)).toEqual([{ id: 'fake-service', outcome: 'unchanged', active: true, exchangeGrantRemoved: true }])
+      expect(byId.get('fake-service')!.grantTypes).toBe('["client_credentials"]')
+      expect(writes).toEqual(['grants:fake-service'])
+      // Once: the next start finds nothing to do.
+      expect(await reconcileMachineClients({ 'fake-service': secret }, store, plainHasher)).toEqual([{ id: 'fake-service', outcome: 'unchanged', active: true }])
+      expect(writes).toEqual(['grants:fake-service'])
+    }
+  })
+
+  it('still rotates the secret and keeps a deactivation while it does', async () => {
+    const { store, byId } = memoryStore([managed({ grantTypes: PAIR, active: false, secretHash: 'hash:previous-fake-secret' })])
+    expect(await reconcileMachineClients({ 'fake-service': secret }, store, plainHasher)).toEqual([{ id: 'fake-service', outcome: 'secret-updated', active: false, exchangeGrantRemoved: true }])
+    expect(byId.get('fake-service')).toMatchObject({ active: false, grantTypes: '["client_credentials"]', secretHash: 'hash:' + secret })
+  })
+
+  it('holds no grant but client_credentials after a start, whatever it held before: an older release can start on it', async () => {
+    const records = [
+      managed(),
+      managed({ id: 'second-service', name: 'second-service', grantTypes: PAIR }),
+      managed({ id: 'third-service', name: 'third-service', grantTypes: JSON.stringify([EXCHANGE, 'client_credentials']), secretHash: null }),
+    ]
+    const { store, byId } = memoryStore(records)
+    await reconcileMachineClients({ 'fake-service': secret, 'second-service': secret, 'third-service': secret, 'new-service': secret }, store, plainHasher)
+    expect([...byId.values()].map((record) => [record.id, record.grantTypes])).toEqual([
+      ['fake-service', '["client_credentials"]'],
+      ['second-service', '["client_credentials"]'],
+      ['third-service', '["client_credentials"]'],
+      ['new-service', '["client_credentials"]'],
+    ])
+  })
+
+  it('does not touch a client that IAM_MACHINE_CLIENT_SECRETS does not name', async () => {
+    const { store, byId, writes } = memoryStore([managed({ grantTypes: PAIR })])
+    expect(await reconcileMachineClients({}, store, plainHasher)).toEqual([])
+    expect(writes).toEqual([])
+    expect(byId.get('fake-service')!.grantTypes).toBe(PAIR)
+  })
+})
+
+describe('the managed client IDs', () => {
+  const POLICIES = JSON.stringify({ 'fake-service': { audience: 'fake-api', permissions: ['fake-api:read'], lifetimeSeconds: 300, rotationOwner: 'fake-owner' } })
+
+  it('are the IDs IAM_MACHINE_CLIENT_SECRETS names, without their secrets', () => {
+    expect(managedClientIds({})).toEqual(new Set())
+    expect(managedClientIds({ IAM_MACHINE_CLIENT_POLICIES: POLICIES })).toEqual(new Set())
+    const ids = managedClientIds({ IAM_MACHINE_CLIENT_POLICIES: POLICIES, IAM_MACHINE_CLIENT_SECRETS: JSON.stringify({ 'fake-service': secret }) })
+    expect(ids).toEqual(new Set(['fake-service']))
+    expect(JSON.stringify([...ids])).not.toContain(secret)
+  })
+
+  it('follow the same validation as the setting', () => {
+    expect(() => managedClientIds({ IAM_MACHINE_CLIENT_SECRETS: JSON.stringify({ 'fake-service': secret }) })).toThrow(/no IAM_MACHINE_CLIENT_POLICIES/u)
   })
 })

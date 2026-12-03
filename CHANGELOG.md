@@ -10,6 +10,12 @@
   roles `iam:keys:read`. Oathweave 2.9.3 and older refuse to start on a database that has it
   (unknown migration), so roll back only by restoring the pre-migration backup.
 
+Apart from that migration, nothing this release stores stops 2.9.3 from starting. One
+exception concerns only installations that ran a build of this release from before it was
+published: such a build stored the token-exchange grant on a managed machine client that had an
+`IAM_TOKEN_EXCHANGE_POLICIES` entry. Starting this release once puts the record back and says so
+(`token exchange grant removed from the stored record`).
+
 What changes for operators:
 
 - **Key store.** New and unused until a key is created. Signing needs a key-encryption key in an
@@ -39,9 +45,42 @@ What changes for operators:
   cannot be mapped to `root` or another reserved Linux account. Existing logins are unchanged.
 - **Clients.** Managing a token-exchange client needs `SUPER_ADMIN`. Running the seed again no
   longer re-enables a built-in client that was turned off.
+- **Model gateway console (Emberpath `/api/iam/*` and actor onboarding).** The `x-hive-operator`
+  header no longer decides who acts (see Security). Upgrade Oathweave first, then Emberpath, or
+  both together as the suite does. Nothing has to be configured: the token-exchange policy for
+  the built-in `hive-router` client is built in.
+  - *Emberpath in `iam-oidc` mode.* Emberpath releases after 2.13.2 exchange the operator's
+    token and work as before. An older Emberpath keeps running until it is upgraded, with the
+    permissions that both the `hive-router` client and the operator it names hold: nobody's
+    reach grows, and its operators can no longer grant or change anything that needs
+    `SUPER_ADMIN` or a permission the client does not hold. A newer Emberpath in
+    front of an older Oathweave refuses identity administration (the exchange is refused)
+    until Oathweave is upgraded.
+  - *Emberpath in `os` mode.* Console operators act with the `hive-router` client's own
+    permissions and are no longer treated as `SUPER_ADMIN`. They can still read everything,
+    and create or change users, service accounts, groups and roles whose permissions the
+    client holds (the seeded `IAM_ADMIN`, `OPERATOR`, `VIEWER` and `SERVICE` roles). They can
+    no longer grant `SUPER_ADMIN`, `DEPLOY_AGENT` or any role with a permission outside the
+    client policy (other products' permissions, `iam:system:sudo`, `iam:system:deploy`),
+    change, lock, unlock, reset, delete or sign out an account that holds one, or create,
+    change, re-key or delete a sign-in or token-exchange client. Do those as a `SUPER_ADMIN`
+    signed in to Oathweave (HiveXUI, or the API).
+  - *One release of compatibility.* `IAM_LEGACY_ROUTER_OPERATOR_HEADER=true` restores the old
+    rule and logs a warning at start. It is deprecated and will be removed in the next minor
+    release; with it the `hive-router` client secret is again worth a `SUPER_ADMIN`.
+- **Token exchange to this API.** A token-exchange token with `audience=oathweave` now reaches
+  the administration routes only (see Security). A service of your own that used such a token
+  on `/auth/*` self-service routes, on passkey or device routes, or to enroll identities must
+  use the person's own token there.
+- **Discovery.** `grant_types_supported` always lists the token-exchange grant.
+- **Managed machine clients and token exchange.** A client listed in
+  `IAM_MACHINE_CLIENT_SECRETS` that has an entry under its ID in `IAM_TOKEN_EXCHANGE_POLICIES`
+  may exchange tokens from the next start (see Added). An installation that names such a
+  client in both settings today could not use the exchange and now can after the restart;
+  nothing has to be done by hand, and nothing is added to the client's stored record.
 - **New optional settings:** `ARGON2_MAX_CONCURRENCY` (4), `ARGON2_MAX_QUEUE` (64),
-  `TRUST_X_REAL_IP` (`false`), `IAM_API_DOCS_UI` (unset), `IAM_KEY_STORE_KEK_FILE` (unset). No
-  existing setting is renamed.
+  `TRUST_X_REAL_IP` (`false`), `IAM_API_DOCS_UI` (unset), `IAM_KEY_STORE_KEK_FILE` (unset),
+  `IAM_LEGACY_ROUTER_OPERATOR_HEADER` (`false`, deprecated). No existing setting is renamed.
 
 ### Added
 
@@ -61,9 +100,60 @@ What changes for operators:
   (JWK and PEM) and fingerprint, for callers with the new permission `iam:keys:read`. The API is
   read-only: no route creates, rotates, disables or signs. The browser contracts gain
   `IamSigningKey`, `IamSigningKeyVersion`, `IamSigningKeysResponse` and `IamSigningKeyResponse`.
+- **A managed machine client can use token exchange.** A client the installation manages
+  through `IAM_MACHINE_CLIENT_SECRETS` could not exchange a person's token (RFC 8693): the
+  exchange needs the token-exchange grant on the stored client, and a managed client with any
+  grant besides `client_credentials` stops the start. The exchange now accepts a managed client
+  that has an entry under its ID in `IAM_TOKEN_EXCHANGE_POLICIES` without that grant, as it
+  does the built-in `hive-router` client: the two settings, both the operator's own, are the
+  authorization. Nothing is stored for it. The client's record stays a
+  `client_credentials`-only client (that is what `GET /clients` shows), so an older release
+  starts on the same database, and removing the policy entry or the client from
+  `IAM_MACHINE_CLIENT_SECRETS` stops the exchange at the next start with nothing left behind.
+  Everything else is as before: the policy is the ceiling of what such a client may mint, a
+  deactivated client exchanges nothing, a managed client has no redirect URIs and no other
+  grant (a record with either stops the start), a managed client without a policy entry
+  exchanges nothing, and a client registered by hand exchanges only with the grant on its own
+  record. Changing such a client through the API needs `SUPER_ADMIN`, as for every client a
+  token-exchange policy names.
 
 ### Security
 
+- **The `hive-router` client secret is no longer worth a `SUPER_ADMIN`.** A request made with
+  the built-in `hive-router` client's token took its authority from the `x-hive-operator`
+  header, which the token's holder writes: unless the header said the operator was an
+  Oathweave user, the request was unrestricted, and if it did, the request acted as whichever
+  user the header named. Whoever held that client secret could therefore create a
+  `SUPER_ADMIN`, or act as one. The header now grants nothing. A request with the client's own
+  token has at most the client policy's permissions and is never unrestricted, and the header
+  is recorded in the audit trail as the gateway's claim (`detail.operator`, with
+  `claimedBy: "hive-router"`); a write without it is still refused. A header that names an
+  Oathweave user, as older gateways send for such operators, can only narrow the request to
+  what that user also holds; it never makes the request act as that user.
+- **Console operators who are Oathweave users act through token exchange.** The model gateway
+  trades the token of the person signed in to its console for a five-minute token for this API
+  (`audience=oathweave`, RFC 8693) and calls with that. The request is authorized as that
+  person, with the grants they hold when it arrives, and audit events name the person as the
+  actor with `clientId: "hive-router"` and `detail.act`. The policy is built in for the
+  `hive-router` client (its client policy's permissions, cut to the ones the person holds; a
+  `SUPER_ADMIN` is delegated all of them) and accepts the access or refresh token issued to
+  that client. A `hive-router` entry in `IAM_TOKEN_EXCHANGE_POLICIES` replaces it, and a
+  client that was turned off exchanges nothing. Changing the password policy through the
+  console needs a console sign-in from the last 15 minutes, which the server now reads from
+  the person's session instead of from the header.
+- **A delegated token reaches the administration routes only.** A token-exchange token with
+  `audience=oathweave` was accepted on every route, so the service it was delegated to could
+  also act as the person on their own account: change the password, add a passkey, read or end
+  their other sessions, or authorize another client in their name. Such a token now reaches
+  only the routes that ask for a permission it must carry (users, roles, groups, service
+  accounts, system logins, clients, sessions, audit, password policy, the revocation feed),
+  plus `GET /auth/me`, UserInfo and `POST /auth/logout`; elsewhere it gets
+  `401 INVALID_AUDIENCE`. Of identity enrollment it reads the inventory only (`GET /enrollments`
+  and `GET /enrollments/installations`): enrolling mints further delegations, which do not
+  chain, and receipts hold new credentials. No suite product uses such a token today.
+- **Audit events name who a request acts through.** Every audit event written for a request
+  made with a delegated (token-exchange) token carries the client it was issued to and the
+  actor chain (`detail.act`), including `api.request`.
 - **Failed sign-ins can no longer lock somebody else out.** Five wrong passwords from anywhere
   used to lock the account for every sign-in method, the passkey and the second factor
   included, so anyone who knew a username could keep its owner out; the failure count also

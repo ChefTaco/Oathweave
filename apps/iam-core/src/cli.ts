@@ -241,6 +241,10 @@ async function prepareData(
     )
     for (const result of reconciled) {
       console.log(`  ✓ Machine client ${result.id}: ${result.outcome}`)
+      if (result.exchangeGrantRemoved)
+        console.log(
+          `  ✓ Machine client ${result.id}: token exchange grant removed from the stored record (its IAM_TOKEN_EXCHANGE_POLICIES entry alone decides whether it may exchange)`,
+        )
       if (!result.active)
         console.warn(
           `  ! Machine client ${result.id} is deactivated; it receives no tokens until an administrator reactivates it`,
