@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [2.9.3] - 2026-12-03
+
+**Upgrade notes.** No database migration and no settings change. Replace the image with
+`ghcr.io/cheftaco/oathweave:2.9.3`; rolling back to 2.9.2 is safe (same schema). Replies of
+`GET /users/:id`, `POST /users` and `PATCH /users/:id` no longer contain `mfaSecret`,
+`mfaBackupCodes`, `allowedIps` or `lastLoginIp`; a client that read those fields must stop.
+
 ### Security
 
 - User replies carry an explicit set of columns. `GET /users/:id`, `POST /users` and
