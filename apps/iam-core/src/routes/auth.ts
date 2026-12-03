@@ -1044,6 +1044,20 @@ authRouter.post(
   },
 )
 
+/**
+ * `POST /forgot-password` answers no sooner than this, whether or not the address belongs to an
+ * account: issuing and delivering a token takes longer than finding no account, and the
+ * difference would tell a caller which addresses are registered.
+ */
+export const FORGOT_PASSWORD_MIN_RESPONSE_MS = 400
+
+/**
+ * Recovery tokens one account may have pending. A further request issues nothing (and answers
+ * the same), so asking again for somebody else's address can neither void the token they were
+ * just sent nor send them mail without limit.
+ */
+export const MAX_PENDING_RESET_TOKENS = 3
+
 // ── POST /forgot-password ──
 // Configured delivery returns the same response for known and unknown addresses.
 authRouter.post(
@@ -1064,19 +1078,32 @@ authRouter.post(
       )
     }
 
+    const earliestAnswer = new Promise<void>((resolve) => setTimeout(resolve, FORGOT_PASSWORD_MIN_RESPONSE_MS))
     const user = await prisma.user.findUnique({ where: { email } })
+    // Tokens already sent stay valid: a new request never voids them. Past the limit nothing
+    // more is issued until one is used or expires.
+    const pending = user && user.active
+      ? await prisma.passwordResetToken.count({ where: { userId: user.id, usedAt: null, expiresAt: { gt: new Date() } } })
+      : 0
 
-    if (user && user.active) {
+    if (user && user.active && pending >= MAX_PENDING_RESET_TOKENS) {
+      await logAuditEvent({
+        eventType: 'auth.password_reset_requested',
+        category: 'AUTHENTICATION',
+        actorId: user.id,
+        actorType: 'USER',
+        actorEmail: user.email,
+        ipAddress: ip,
+        action: 'password_reset_request',
+        outcome: 'DENIED',
+        detail: { reason: 'pending_limit' },
+        source: 'iam-api',
+      })
+    } else if (user && user.active) {
       // Generate a secure random token
       const token = randomBytes(32).toString('hex')
       const tokenHash = sha256Hex(token)
       const expiresAt = new Date(Date.now() + 60 * 60 * 1000) // 1 hour
-
-      // Invalidate any existing unused tokens for this user
-      await prisma.passwordResetToken.updateMany({
-        where: { userId: user.id, usedAt: null },
-        data: { usedAt: new Date() },
-      })
 
       // Create new token
       await prisma.passwordResetToken.create({
@@ -1111,7 +1138,8 @@ authRouter.post(
       })
     }
 
-    // Always return success to prevent enumeration
+    // Always return success to prevent enumeration, and never sooner for an unknown address.
+    await earliestAnswer
     return c.json({
       message:
         'If a matching account exists, recovery instructions have been queued for delivery.',
@@ -1198,6 +1226,11 @@ authRouter.post(
           'VALIDATION_ERROR',
           'Invalid or expired reset token',
         )
+      // The account's other pending recovery tokens end with this reset.
+      await transaction.passwordResetToken.updateMany({
+        where: { userId: resetToken.userId, usedAt: null },
+        data: { usedAt: new Date() },
+      })
       await transaction.user.update({
         where: { id: resetToken.userId },
         data: {

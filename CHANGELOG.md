@@ -97,6 +97,14 @@ The Swagger UI page at `/api/docs` answers 404 when `NODE_ENV=production`; set
   (new, default `false`). The server warns once when a trusted proxy sends only `X-Real-IP`
   while that is off, and once when a request from a private address carries a forwarding
   header while `TRUSTED_PROXY_IPS` is empty.
+- **Asking for password recovery again no longer voids the token already sent.** Each
+  `POST /auth/forgot-password` marked the account's earlier tokens used, so anyone who knew an
+  address could keep its owner's recovery mail from working. Pending tokens now stay valid
+  until used or expired; an account has at most three pending, and a further request issues
+  nothing and answers the same. A completed reset ends the account's other pending tokens.
+- **`POST /auth/forgot-password` takes as long for an unknown address.** Issuing and delivering
+  a token made the answer for a registered address measurably slower. Every answer now takes
+  at least 400 ms.
 - **The per-address sign-in limit counts failures only.** The limiters on `POST /auth/login`,
   `POST /auth/mfa/challenge` and the two passkey sign-in routes counted every request, so
   somebody signing in correctly several times in a window was refused. A request is still

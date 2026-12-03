@@ -18,6 +18,7 @@ const mock = vi.hoisted(() => ({
     findFirst: vi.fn(),
     updateMany: vi.fn(),
     create: vi.fn(),
+    count: vi.fn(async () => 0),
   },
   session: { updateMany: vi.fn(), findMany: vi.fn(async () => [{ id: 'fake-session' }]) },
   revocationEvent: { createMany: vi.fn() },
