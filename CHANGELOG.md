@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Access tokens with large role or permission lists use signed, compressed claims to stay within the
+  bearer transport budget. The issuer refuses tokens that still do not fit. Deploy consumers with
+  compressed-claim support before upgrading the issuer. Smaller tokens retain their existing claims.
+
 ## [2.10.0] - 2026-12-03
 
 **Upgrade notes.** Replace the image with `ghcr.io/cheftaco/oathweave:2.10.0`. One database

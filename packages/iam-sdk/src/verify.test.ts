@@ -1,3 +1,4 @@
+import { gzipSync } from 'node:zlib'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { generateKeyPair, SignJWT, exportSPKI } from 'jose'
 import type { Principal } from './types.js'
@@ -97,6 +98,20 @@ describe('IamVerifier', () => {
       expect(principal.roles).toEqual(['ADMIN'])
       expect(principal.permissions).toContain('iam:users:read')
       expect(principal.sessionId).toBe('sess-1')
+    })
+
+    it('verifies large compact grant sets without changing authorization', async () => {
+      const roles = Array.from({ length: 250 }, (_, n) => 'fixture-project-authorization-role-with-a-long-name-'.repeat(2) + n)
+      const permissions = ['project:read', 'project:write']
+      const token = await new SignJWT({
+        actorType: 'USER', hive_grants: gzipSync(JSON.stringify({ roles, permissions })).toString('base64url'),
+      })
+        .setProtectedHeader({ alg: 'RS256', crit: ['hive_grants'], hive_grants: 'gzip-v1' })
+        .setIssuer('test-issuer').setSubject('user-1').setExpirationTime('5m')
+        .sign(privateKey, { crit: { hive_grants: true } })
+      const principal = await verifier.verify(token)
+      expect(principal.roles).toEqual(roles)
+      expect(principal.permissions).toEqual(permissions)
     })
 
     describe('other tokens the same key signs', () => {
