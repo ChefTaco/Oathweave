@@ -47,18 +47,24 @@ describe('requestLoggerMiddleware', () => {
   })
 
   it('caps the rows anonymous writes add, per address and in total', async () => {
-    const app = createApp(false)
-    const write = (address: string) => app.request('/api/v1/users', { method: 'POST' }, from(address))
-    for (let index = 0; index < ANONYMOUS_AUDIT_PER_ADDRESS_PER_MINUTE * 3; index++) await write('203.0.113.50')
-    expect(mockedLogAuditEvent).toHaveBeenCalledTimes(ANONYMOUS_AUDIT_PER_ADDRESS_PER_MINUTE)
-    // Another address still has its own budget; every address of one IPv6 /64 shares one.
-    await write('198.51.100.20')
-    expect(mockedLogAuditEvent).toHaveBeenCalledTimes(ANONYMOUS_AUDIT_PER_ADDRESS_PER_MINUTE + 1)
-    for (let index = 0; index < ANONYMOUS_AUDIT_PER_ADDRESS_PER_MINUTE * 3; index++) await write(`2001:db8:1:2::${(index + 1).toString(16)}`)
-    expect(mockedLogAuditEvent).toHaveBeenCalledTimes(ANONYMOUS_AUDIT_PER_ADDRESS_PER_MINUTE * 2 + 1)
-    // Many addresses together stop at the total.
-    for (let index = 0; index < ANONYMOUS_AUDIT_TOTAL_PER_MINUTE * 2; index++) await write(`192.0.2.${index % 250}`)
-    expect(mockedLogAuditEvent).toHaveBeenCalledTimes(ANONYMOUS_AUDIT_TOTAL_PER_MINUTE)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-01-01T00:00:30Z'))
+    try {
+      const app = createApp(false)
+      const write = (address: string) => app.request('/api/v1/users', { method: 'POST' }, from(address))
+      for (let index = 0; index < ANONYMOUS_AUDIT_PER_ADDRESS_PER_MINUTE * 3; index++) await write('203.0.113.50')
+      expect(mockedLogAuditEvent).toHaveBeenCalledTimes(ANONYMOUS_AUDIT_PER_ADDRESS_PER_MINUTE)
+      // Another address still has its own budget; every address of one IPv6 /64 shares one.
+      await write('198.51.100.20')
+      expect(mockedLogAuditEvent).toHaveBeenCalledTimes(ANONYMOUS_AUDIT_PER_ADDRESS_PER_MINUTE + 1)
+      for (let index = 0; index < ANONYMOUS_AUDIT_PER_ADDRESS_PER_MINUTE * 3; index++) await write(`2001:db8:1:2::${(index + 1).toString(16)}`)
+      expect(mockedLogAuditEvent).toHaveBeenCalledTimes(ANONYMOUS_AUDIT_PER_ADDRESS_PER_MINUTE * 2 + 1)
+      // Many addresses together stop at the total.
+      for (let index = 0; index < ANONYMOUS_AUDIT_TOTAL_PER_MINUTE * 2; index++) await write(`192.0.2.${index % 250}`)
+      expect(mockedLogAuditEvent).toHaveBeenCalledTimes(ANONYMOUS_AUDIT_TOTAL_PER_MINUTE)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('still records every request of an identified user or client', async () => {
