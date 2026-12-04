@@ -5,6 +5,7 @@ import { nanoid } from 'nanoid'
 import { createHash } from 'node:crypto'
 import { sha256Hex } from '@hivemagnus/hive-common/secrets'
 import { prisma } from '../db/client.js'
+import type { Prisma } from '../db/generated/index.js'
 import { env } from '../config/env.js'
 import {
   getPrivateKey,
@@ -15,6 +16,7 @@ import { createSession, revokeSession } from '../services/session-service.js'
 import { logAuditEvent } from './audit-service.js'
 import { isActorClaim } from './actor-claim.js'
 import { userTokenGrants } from './effective-grants.js'
+import { accessTokenCriticalHeaders, expandAccessTokenGrants, signAccessToken } from './access-token-grants.js'
 import { REFRESH_RETRY_GRACE_SECONDS, RefreshGraceStore } from './refresh-grace.js'
 import { ApiError } from '../types/index.js'
 import type { TokenPair } from '../types/index.js'
@@ -75,7 +77,7 @@ export function clientCredentialsTokenProfile(
   clientName: string,
   scope?: string,
 ): {
-  claims: Record<string, unknown>
+  claims: JWTPayload & { roles: string[]; permissions: string[] }
   audience?: string
 } {
   const audience = audienceForClient(clientId)
@@ -108,15 +110,35 @@ export async function issueTokenPair(
   /** The OAuth scope granted (authorization code, refresh); the tokens carry and keep it. */
   scope?: string,
 ): Promise<TokenPair> {
+  const prepared = await prepareTokenPair(userId, email, username, roles, permissions, sessionId, ipAddress, clientId, userAgent, refreshNotAfter, scope)
+  await prisma.refreshToken.create({ data: prepared.data })
+  return prepared.pair
+}
+
+async function prepareTokenPair(
+  userId: string,
+  email: string,
+  username: string,
+  roles: string[],
+  permissions: string[],
+  sessionId: string,
+  ipAddress?: string,
+  clientId?: string,
+  userAgent?: string,
+  refreshNotAfter?: Date,
+  scope?: string,
+  database: Pick<Prisma.TransactionClient, 'session'> = prisma,
+) {
   const privateKey = await getPrivateKey()
   const signingKeyId = await getSigningKeyId()
   const now = Math.floor(Date.now() / 1000)
 
   const accessLifetime = browserAccessLifetime(clientId, env.JWT_ACCESS_TTL)
   const browserSession = clientId && browserClientPolicies[clientId]
-    ? await prisma.session.findUnique({where:{id:sessionId},select:{createdAt:true,stepUpVerifiedAt:true}}) : null
+    ? await database.session.findUnique({where:{id:sessionId},select:{createdAt:true,stepUpVerifiedAt:true}}) : null
   const authTime = browserSession ? Math.floor((browserSession.stepUpVerifiedAt ?? browserSession.createdAt).getTime()/1000) : undefined
-  const token = new SignJWT({
+  const audience = userAudienceForClient(clientId)
+  const accessToken = await signAccessToken({
     actorType: 'USER',
     ...(authTime !== undefined ? {auth_time:authTime} : {}),
     email,
@@ -126,21 +148,18 @@ export async function issueTokenPair(
     sessionId,
     ...(clientId ? { clientId } : {}),
     ...(scope ? { scope } : {}),
-  })
-    .setProtectedHeader({ alg: 'RS256', kid: signingKeyId })
-    .setSubject(userId)
-    .setIssuer(issuerForClient(clientId, env.JWT_ISSUER))
-    .setIssuedAt(now)
-    .setExpirationTime(now + accessLifetime)
-    .setJti(nanoid())
-  const audience = userAudienceForClient(clientId)
-  if (audience) token.setAudience(audience)
-  const accessToken = await token.sign(privateKey)
+    sub: userId,
+    iss: issuerForClient(clientId, env.JWT_ISSUER),
+    ...(audience ? { aud: audience } : {}),
+    iat: now,
+    exp: now + accessLifetime,
+    jti: nanoid(),
+  }, privateKey, signingKeyId)
 
   const rawRefreshToken = nanoid(64)
   const refreshTokenHash = hashToken(rawRefreshToken)
 
-  await prisma.refreshToken.create({
+  return {
     data: {
       userId,
       sessionId,
@@ -153,13 +172,12 @@ export async function issueTokenPair(
         Math.min(Date.now() + env.JWT_REFRESH_TTL * 1000, refreshNotAfter?.getTime() ?? Infinity),
       ),
     },
-  })
-
-  return {
-    accessToken,
-    refreshToken: rawRefreshToken,
-    sessionId,
-    expiresIn: accessLifetime,
+    pair: {
+      accessToken,
+      refreshToken: rawRefreshToken,
+      sessionId,
+      expiresIn: accessLifetime,
+    },
   }
 }
 
@@ -173,19 +191,17 @@ export async function issueServiceAccountToken(
   const signingKeyId = await getSigningKeyId()
   const now = Math.floor(Date.now() / 1000)
 
-  return new SignJWT({
+  return signAccessToken({
     actorType: 'SERVICE_ACCOUNT',
     clientId,
     roles,
     permissions,
-  })
-    .setProtectedHeader({ alg: 'RS256', kid: signingKeyId })
-    .setSubject(saId)
-    .setIssuer(env.JWT_ISSUER)
-    .setIssuedAt(now)
-    .setExpirationTime(now + env.JWT_ACCESS_TTL)
-    .setJti(nanoid())
-    .sign(privateKey)
+    sub: saId,
+    iss: env.JWT_ISSUER,
+    iat: now,
+    exp: now + env.JWT_ACCESS_TTL,
+    jti: nanoid(),
+  }, privateKey, signingKeyId)
 }
 
 /**
@@ -201,17 +217,15 @@ export async function issueClientCredentialsToken(
   const now = Math.floor(Date.now() / 1000)
   const profile = clientCredentialsTokenProfile(clientId, clientName, scope)
 
-  const token = new SignJWT(profile.claims)
-    .setProtectedHeader({ alg: 'RS256', kid: signingKeyId })
-    .setSubject(clientId)
-    .setIssuer(issuerForClientCredentials(clientId))
-    .setIssuedAt(now)
-    .setExpirationTime(now + lifetimeForClientCredentials(clientId))
-    .setJti(nanoid())
-  if (profile.audience) {
-    token.setAudience(profile.audience)
-  }
-  return token.sign(privateKey)
+  return signAccessToken({
+    ...profile.claims,
+    sub: clientId,
+    iss: issuerForClientCredentials(clientId),
+    ...(profile.audience ? { aud: profile.audience } : {}),
+    iat: now,
+    exp: now + lifetimeForClientCredentials(clientId),
+    jti: nanoid(),
+  }, privateKey, signingKeyId)
 }
 
 /** The space-separated tokens of an OAuth scope. */
@@ -278,10 +292,12 @@ export async function issueIdToken(
 export async function verifyAccessToken(token: string): Promise<AccessTokenPayload> {
   const verificationKeys = createLocalJWKSet(await getPublishedSigningJwks())
   try {
-    const { payload } = await jwtVerify(token, verificationKeys, {
+    const verified = await jwtVerify(token, verificationKeys, {
       algorithms: ['RS256'],
+      crit: accessTokenCriticalHeaders,
       issuer: [...new Set([env.JWT_ISSUER, ...[...Object.keys(browserClientPolicies), ...browserIssuedMachineClients()].map(id=>issuerForClient(id,env.JWT_ISSUER)), ...((process.env.IAM_ENROLLMENT_PRODUCTS_JSON || process.env.IAM_ENROLLMENT_INSTALLATIONS_JSON) ? [issuerForClient('oathweave-enrollment', env.JWT_ISSUER)] : [])])],
     })
+    const payload = expandAccessTokenGrants(verified.payload, verified.protectedHeader)
     // The same key signs the sign-in challenge, the authorization ticket and the browser session
     // cookie. Each states its `purpose`; an access token states none, so none of them can be
     // presented as one, whatever other claims it carries.
@@ -475,13 +491,30 @@ export async function rotateRefreshToken(
   // Every check runs before the token is consumed, so a request that fails one of them (another
   // client's id, a missing client secret) does not burn the rightful holder's token.
   const { user, sessionExpiresAt } = await assertRefreshAllowed(existing, clientId, context, now)
-
-  // Atomic consumption: only one request can rotate a given token (prevents TOCTOU races).
-  const consumed = await prisma.refreshToken.updateMany({
-    where: { tokenHash: hash, revokedAt: null, expiresAt: { gt: now } },
-    data: { revokedAt: now },
+  const { roles, permissions } = await userTokenGrants(user.id)
+  // Use the stored client binding. A caller cannot pick the audience of the successor.
+  const prepare = (sessionId: string, database?: Pick<Prisma.TransactionClient, 'session'>) => prepareTokenPair(
+    user.id, user.email, user.username, roles, permissions, sessionId,
+    ipAddress, existing.clientId ?? undefined, userAgent, sessionExpiresAt, existing.scope ?? undefined, database,
+  )
+  // Existing sessions can sign before opening a transaction. An orphaned legacy credential
+  // gets its real session inside the transaction, so any signing failure rolls consumption back.
+  const prepared = existing.sessionId ? await prepare(existing.sessionId) : undefined
+  const pair = await prisma.$transaction(async (tx) => {
+    const consumed = await tx.refreshToken.updateMany({
+      where: { tokenHash: hash, revokedAt: null, expiresAt: { gt: now } },
+      data: { revokedAt: now },
+    })
+    if (consumed.count === 0) return null
+    let successor = prepared
+    if (!successor) {
+      const { sessionId } = await createSession(user.id, ipAddress, undefined, tx)
+      successor = await prepare(sessionId, tx)
+    }
+    await tx.refreshToken.create({ data: successor.data })
+    return successor.pair
   })
-  if (consumed.count === 0) {
+  if (!pair) {
     // A concurrent request rotated it first: answer with that request's successor once it exists.
     for (let attempt = 0; attempt < 20; attempt++) {
       await new Promise((resolve) => setTimeout(resolve, 100))
@@ -492,31 +525,6 @@ export async function rotateRefreshToken(
     throw invalidRefreshToken()
   }
 
-  const { roles, permissions } = await userTokenGrants(user.id)
-
-  // Ensure we have a valid session — create one if orphaned
-  let sessionId = existing.sessionId
-  if (!sessionId) {
-    const result = await createSession(user.id, ipAddress)
-    sessionId = result.sessionId
-  }
-
-  const pair = await issueTokenPair(
-    user.id,
-    user.email,
-    user.username,
-    roles,
-    permissions,
-    sessionId,
-    ipAddress,
-    // The binding recorded at issuance decides the client. A token that was not
-    // issued to a client never takes one from the request: the caller would
-    // otherwise choose the clientId, audience and issuer of the new access token.
-    existing.clientId ?? undefined,
-    userAgent,
-    sessionExpiresAt,
-    existing.scope ?? undefined,
-  )
   await refreshGrace.remember(rawToken, pair, now.getTime())
   return pair
 }

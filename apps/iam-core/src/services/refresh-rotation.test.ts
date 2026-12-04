@@ -1,5 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { decodeJwt, exportJWK, generateKeyPair } from 'jose'
+import { createHash } from 'node:crypto'
+import { OATHWEAVE_MAX_TOKEN_LENGTH } from '@hivemagnus/hive-common/oathweave'
 
 const state = vi.hoisted(() => ({
   stored: null as null | {
@@ -59,8 +61,8 @@ vi.mock('./session-service.js', () => ({
 vi.mock('./audit-service.js', () => ({
   logAuditEvent: vi.fn(async (event: { eventType: string }) => void state.audits.push(event.eventType)),
 }))
-vi.mock('../db/client.js', () => ({
-  prisma: {
+vi.mock('../db/client.js', () => {
+  const prisma = {
     refreshToken: {
       updateMany: vi.fn(async () => {
         const row = state.stored
@@ -77,7 +79,7 @@ vi.mock('../db/client.js', () => ({
       ),
     },
     session: {
-      findUnique: vi.fn(async () => state.session),
+      findUnique: vi.fn(async () => state.session ? { createdAt: new Date(Date.now() - 600_000), ...state.session } : null),
       findFirst: vi.fn(async () => (state.session && !state.session.revokedAt ? { id: 'fixture-session' } : null)),
     },
     client: { findUnique: vi.fn(async () => state.client) },
@@ -98,10 +100,20 @@ vi.mock('../db/client.js', () => ({
       findMany: vi.fn(async () =>
         state.groupRoles.length ? [{ group: { roles: state.groupRoles.map((role) => ({ role })) } }] : []),
     },
-  },
-}))
+  }
+  return { prisma: Object.assign(prisma, {
+    $transaction: async <T>(work: (tx: typeof prisma) => Promise<T>): Promise<T> => {
+      const before = state.stored?.revokedAt ?? null
+      try { return await work(prisma) }
+      catch (error) {
+        if (state.stored) state.stored.revokedAt = before
+        throw error
+      }
+    },
+  }) }
+})
 
-const { rotateRefreshToken } = await import('./token-service.js')
+const { issueTokenPair, rotateRefreshToken, verifyAccessToken } = await import('./token-service.js')
 
 beforeEach(async () => {
   const pair = await generateKeyPair('RS256')
@@ -123,6 +135,39 @@ beforeEach(async () => {
   }
   state.session = { userId: 'fixture-user', revokedAt: null, expiresAt: new Date(Date.now() + 7_200_000) }
   state.client = { active: true, clientType: 'public', grantTypes: '["authorization_code","refresh_token"]' }
+})
+
+it('issues resource tokens for accounts with hundreds of roles without losing any grants', async () => {
+  const roles = Array.from({ length: 250 }, (_, index) => `ROLE_${index}_${'X'.repeat(51)}`)
+  const permissions = ['example:read', 'example:write']
+  const pair = await issueTokenPair(
+    'fixture-user', 'person@example.com', 'person', roles, permissions, 'fixture-session',
+    undefined, 'hivexui-example',
+  )
+  expect(pair.accessToken.length).toBeLessThan(OATHWEAVE_MAX_TOKEN_LENGTH)
+  expect(await verifyAccessToken(pair.accessToken)).toMatchObject({ roles, permissions: ['example:read'], aud: 'example' })
+
+  state.stored!.clientId = 'hivexui-example'
+  state.groupRoles = roles.map(name => ({ name, permissions: '[]' }))
+  const refreshed = await rotateRefreshToken('fixture-refresh', undefined, 'hivexui-example')
+  expect(refreshed.accessToken.length).toBeLessThan(OATHWEAVE_MAX_TOKEN_LENGTH)
+  expect(await verifyAccessToken(refreshed.accessToken)).toMatchObject({
+    roles: ['EXAMPLE', ...roles], permissions: ['example:read'], aud: 'example',
+  })
+})
+
+it.each(['fixture-session', null])('leaves an oversized refresh credential usable (session %s)', async (sessionId) => {
+  state.stored!.sessionId = sessionId
+  state.groupRoles = Array.from({ length: 800 }, (_, index) => ({
+    name: createHash('sha256').update(String(index)).digest('hex').toUpperCase(),
+    permissions: '[]',
+  }))
+  const failure: unknown = await rotateRefreshToken('fixture-refresh').then(() => null, (error: unknown) => error)
+  expect(failure).toMatchObject({ code: 'ACCESS_TOKEN_TOO_LARGE' })
+  expect(state.stored!.revokedAt).toBeNull()
+  expect(state.created).toEqual([])
+  state.groupRoles = []
+  await expect(rotateRefreshToken('fixture-refresh')).resolves.toHaveProperty('accessToken')
 })
 
 it('rotates a native refresh token inside its active session', async () => {

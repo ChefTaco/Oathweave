@@ -1,3 +1,4 @@
+import { signAccessToken } from './access-token-grants.js'
 /**
  * OAuth 2.0 Token Exchange (RFC 8693): delegation for people. A confidential suite service that
  * holds a person's token trades it for a short-lived token addressed to one downstream service
@@ -24,7 +25,6 @@
  * BUILTIN_TOKEN_EXCHANGE_POLICIES.
  */
 import { nanoid } from 'nanoid'
-import { SignJWT } from 'jose'
 import { env } from '../config/env.js'
 import { prisma } from '../db/client.js'
 import { ApiError } from '../types/index.js'
@@ -212,7 +212,7 @@ export async function delegate(request: DelegationRequest): Promise<Delegation> 
   const now = Math.floor(Date.now() / 1000)
   const expiresAt = Math.min(now + target.lifetimeSeconds, subject.notAfter ?? Number.POSITIVE_INFINITY)
   if (expiresAt <= now) throw invalid(`${subject.notAfterSource ?? 'subject_token'} has expired`)
-  const accessToken = await new SignJWT({
+  const accessToken = await signAccessToken({
     actorType: 'USER',
     ...(request.identityClaims && subject.email !== undefined ? { email: subject.email } : {}),
     ...(request.identityClaims && subject.username !== undefined ? { username: subject.username } : {}),
@@ -224,15 +224,13 @@ export async function delegate(request: DelegationRequest): Promise<Delegation> 
     ...(subject.authTime !== undefined ? { auth_time: subject.authTime } : {}),
     clientId: request.clientId,
     act: request.act,
-  })
-    .setProtectedHeader({ alg: 'RS256', kid: await getSigningKeyId() })
-    .setSubject(subject.sub)
-    .setIssuer(issuerForClient(request.clientId, env.JWT_ISSUER))
-    .setAudience(target.audience)
-    .setIssuedAt(now)
-    .setExpirationTime(expiresAt)
-    .setJti(nanoid())
-    .sign(await getPrivateKey())
+    sub: subject.sub,
+    iss: issuerForClient(request.clientId, env.JWT_ISSUER),
+    aud: target.audience,
+    iat: now,
+    exp: expiresAt,
+    jti: nanoid(),
+  }, await getPrivateKey(), await getSigningKeyId())
 
   await logAuditEvent({
     eventType: 'oauth.token_exchange_delegated',

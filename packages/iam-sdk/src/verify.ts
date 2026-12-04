@@ -1,4 +1,5 @@
-import { jwtVerify } from 'jose'
+import { gunzipSync } from 'node:zlib'
+import { jwtVerify, type JWTPayload, type ProtectedHeaderParameters } from 'jose'
 import { PublicKeyCache } from './cache.js'
 import type { IamToken, Principal, IamMiddlewareOptions } from './types.js'
 
@@ -37,6 +38,27 @@ const ACTOR_TYPES: readonly string[] = ['USER', 'SERVICE_ACCOUNT', 'SYSTEM', 'AG
 class NotAnAccessTokenError extends Error {}
 
 const isStringList = (value: unknown): value is string[] => Array.isArray(value) && value.every((entry) => typeof entry === 'string')
+
+const GRANTS_HEADER = 'hive_grants'
+const JWT_CRITICAL_HEADERS = { [GRANTS_HEADER]: true }
+
+function unpackGrants(payload: JWTPayload, header: ProtectedHeaderParameters): JWTPayload {
+  const { [GRANTS_HEADER]: packed, ...claims } = payload
+  if (packed === undefined && header[GRANTS_HEADER] === undefined) return payload
+  const invalid = () => new NotAnAccessTokenError('invalid compact access-token grants')
+  if (header[GRANTS_HEADER] !== 'gzip-v1' || !header.crit?.includes(GRANTS_HEADER) ||
+      typeof packed !== 'string' || !/^[A-Za-z0-9_-]+$/.test(packed) ||
+      claims['roles'] !== undefined || claims['permissions'] !== undefined) throw invalid()
+  try {
+    const value = JSON.parse(gunzipSync(Buffer.from(packed, 'base64url'), { maxOutputLength: 1024 * 1024 }).toString('utf8')) as
+      { roles?: unknown; permissions?: unknown } | null
+    if (!isStringList(value?.roles) || !isStringList(value?.permissions)) throw invalid()
+    return { ...claims, roles: value.roles, permissions: value.permissions }
+  } catch {
+    throw invalid()
+  }
+}
+
 
 /**
  * The principal of a verified access token. Oathweave signs other JWTs with the same key: the
@@ -79,19 +101,19 @@ export class IamVerifier {
 
   async verify(token: string): Promise<Principal> {
     const { key } = await this.cache.getKey()
-    const options = { issuer: this.issuer, algorithms: ['RS256'], ...(this.audience ? { audience: this.audience } : {}) }
+    const options = { issuer: this.issuer, algorithms: ['RS256'], crit: JWT_CRITICAL_HEADERS, ...(this.audience ? { audience: this.audience } : {}) }
 
     try {
-      const { payload } = await jwtVerify(token, key, options)
-      return accessTokenPrincipal(payload)
+      const { payload, protectedHeader } = await jwtVerify(token, key, options)
+      return accessTokenPrincipal(unpackGrants(payload, protectedHeader))
     } catch (err) {
       // A token that verified but is not an access token stays refused: a fresh key changes nothing.
       if (err instanceof NotAnAccessTokenError) throw new Error(`IAM token verification failed: ${err.message}`)
       // Retry once with a fresh public key in case it was rotated
       const { key: freshKey } = await this.cache.refresh()
       try {
-        const { payload } = await jwtVerify(token, freshKey, options)
-        return accessTokenPrincipal(payload)
+        const { payload, protectedHeader } = await jwtVerify(token, freshKey, options)
+        return accessTokenPrincipal(unpackGrants(payload, protectedHeader))
       } catch (retryErr) {
         throw new Error(
           `IAM token verification failed: ${retryErr instanceof Error ? retryErr.message : String(retryErr)}`,

@@ -10,6 +10,7 @@ export async function createSession(
   userId: string,
   ipAddress?: string,
   userAgent?: string,
+  database: Pick<Prisma.TransactionClient, 'session'> = prisma,
 ): Promise<{ sessionId: string; riskScore: number; riskFactors: string[] }> {
   // Network/browser metadata is shared by independent clients behind NAT.
   // Retain it for risk analysis, never as authority to revoke another session.
@@ -17,7 +18,7 @@ export async function createSession(
   const fingerprint = deriveDeviceFingerprint(userAgent, ipAddress)
 
   const sessionId = nanoid()
-  await prisma.session.create({
+  await database.session.create({
     data: {
       id: sessionId,
       userId,
